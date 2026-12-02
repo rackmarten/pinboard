@@ -11,6 +11,7 @@ import {
   type WeeklyResetSetting,
 } from "../api.js";
 import MyTimePanel from "../components/MyTimePanel.vue";
+import QualityCard from "../components/QualityCard.vue";
 
 const summary = ref<UsageSummary | null>(null);
 const rollup = ref<CostRollup | null>(null);
@@ -279,6 +280,8 @@ async function triggerDigest(): Promise<void> {
           </v-table>
           <v-empty-state v-if="!orderedProjects.length" icon="mdi-folder-outline" title="No projects yet" />
         </v-card>
+
+        <QualityCard :projects="rollup?.projects ?? []" />
 
         <v-card>
           <v-card-item>

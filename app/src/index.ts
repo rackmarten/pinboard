@@ -11,6 +11,7 @@ import { registerReleaseRoutes } from "./releases-routes.js";
 import { registerAlertRoutes } from "./alerts.js";
 import { registerAskRoutes } from "./asks.js";
 import { pruneActivity, registerActivityRoutes } from "./activity.js";
+import { registerQualityRoutes } from "./quality.js";
 import { scheduleDailyAt } from "./schedule.js";
 import { runDailyDigest } from "./usage.js";
 import { pruneJournal } from "./journal.js";
@@ -40,6 +41,7 @@ await app.register(
     await registerAlertRoutes(api);
     await registerAskRoutes(api);
     await registerActivityRoutes(api);
+    await registerQualityRoutes(api);
   },
   { prefix: API_PREFIX },
 );

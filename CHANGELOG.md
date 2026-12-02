@@ -8,6 +8,13 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
 ## [Unreleased]
 
 ### Added
+- A quality card in the Usage view: per ISO week over the last 8 weeks, the
+  send-back rate (moves into `rework` from any status, over the tasks that
+  reached `review` or `done`) and runs per finished task (handoffs over the
+  tasks that reached `done`), for all projects or one picked project.
+  `GET /usage/quality?weeks=8` returns the same figures per week and
+  project, plus an all-projects row per week, computed from the journal and
+  handoffs (stories left out). No new data is recorded.
 - Phases in the UI: the task list filters by phase (Backlog, Ready, In
   progress, Pipeline, Needs you, Done), with the exact status as an
   advanced filter, and the Dashboard counts open tasks per phase, split by
