@@ -6,8 +6,11 @@
 //
 // Points are summed per (linux user, session) so one export becomes one
 // interactive usage event per session. The linux user comes from a resource
-// attribute each machine sets in its settings env:
-// OTEL_RESOURCE_ATTRIBUTES=pinboard.linux_user=<user>.
+// attribute each machine sets in its settings env,
+// OTEL_RESOURCE_ATTRIBUTES=pinboard.linux_user=<user>, or failing that from a
+// `linuxUser` query parameter on the endpoint URL. The fallback exists because
+// a client may start Claude Code with its own OTEL_RESOURCE_ATTRIBUTES, which
+// then wins over the one in settings.
 
 export const COST_METRIC = "claude_code.cost.usage";
 export const LINUX_USER_ATTRIBUTE = "pinboard.linux_user";
@@ -37,6 +40,14 @@ export interface CostExtraction {
   groups: CostGroup[];
   rejectedDataPoints: number;
   reasons: string[];
+  // For the request log, so a dropped export can be diagnosed: names only,
+  // never attribute values (they include account ids and email).
+  diagnostics: {
+    metricNames: string[];
+    costPoints: number;
+    costTemporalities: string[];
+    rejectedAttributeKeys: string[];
+  };
 }
 
 interface AnyValue {
@@ -79,17 +90,40 @@ function pointTime(timeUnixNano: unknown, now: Date): Date {
   }
 }
 
+// Diagnostics come from the payload, so a malformed export must not be able
+// to blow up the log line: at most 20 entries of at most 64 characters.
+const MAX_DIAGNOSTIC_ENTRIES = 20;
+const MAX_DIAGNOSTIC_LENGTH = 64;
+function capped(values: Iterable<string>): string[] {
+  const all = [...values];
+  const kept = all.slice(0, MAX_DIAGNOSTIC_ENTRIES).map((v) => v.slice(0, MAX_DIAGNOSTIC_LENGTH));
+  return all.length > kept.length ? [...kept, `+${all.length - kept.length} more`] : kept;
+}
+
+function temporalityName(value: unknown): string {
+  return value === 1 ? "delta" : value === 2 ? "cumulative" : "other";
+}
+
 function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-export function extractCostGroups(body: unknown, now: Date = new Date()): CostExtraction {
+export function extractCostGroups(
+  body: unknown,
+  now: Date = new Date(),
+  fallbackLinuxUser?: string,
+): CostExtraction {
   const groups = new Map<string, CostGroup>();
   const reasons = new Set<string>();
+  const metricNames = new Set<string>();
+  const costTemporalities = new Set<string>();
+  const rejectedAttributeKeys = new Set<string>();
+  let costPoints = 0;
   let rejected = 0;
-  const reject = (reason: string) => {
+  const reject = (reason: string, attrs?: Map<string, string>) => {
     rejected++;
     reasons.add(reason);
+    for (const key of attrs?.keys() ?? []) rejectedAttributeKeys.add(key);
   };
 
   for (const rm of asArray((body as { resourceMetrics?: unknown })?.resourceMetrics)) {
@@ -97,8 +131,11 @@ export function extractCostGroups(body: unknown, now: Date = new Date()): CostEx
     for (const sm of asArray((rm as { scopeMetrics?: unknown })?.scopeMetrics)) {
       for (const metric of asArray((sm as { metrics?: unknown })?.metrics)) {
         const m = metric as { name?: unknown; sum?: { aggregationTemporality?: unknown; dataPoints?: unknown } };
+        if (typeof m?.name === "string") metricNames.add(m.name);
         if (m?.name !== COST_METRIC) continue;
         const points = asArray(m.sum?.dataPoints);
+        costPoints += points.length;
+        costTemporalities.add(temporalityName(m.sum?.aggregationTemporality));
         if (m.sum?.aggregationTemporality !== DELTA) {
           for (let i = 0; i < points.length; i++) reject("only delta temporality (1) is accepted");
           continue;
@@ -106,15 +143,15 @@ export function extractCostGroups(body: unknown, now: Date = new Date()): CostEx
         for (const p of points) {
           const point = p as { attributes?: unknown; asDouble?: unknown; asInt?: unknown; timeUnixNano?: unknown };
           const attrs = new Map([...resource, ...attributeMap(point.attributes)]);
-          const linuxUser = attrs.get(LINUX_USER_ATTRIBUTE);
+          const linuxUser = attrs.get(LINUX_USER_ATTRIBUTE) || fallbackLinuxUser;
           const sessionId = attrs.get(SESSION_ATTRIBUTE);
           const value = pointValue(point);
           if (!linuxUser) {
-            reject(`missing ${LINUX_USER_ATTRIBUTE} resource attribute`);
+            reject(`missing ${LINUX_USER_ATTRIBUTE} resource attribute and no linuxUser query parameter`, attrs);
             continue;
           }
           if (!sessionId) {
-            reject(`missing ${SESSION_ATTRIBUTE} attribute`);
+            reject(`missing ${SESSION_ATTRIBUTE} attribute`, attrs);
             continue;
           }
           if (!(value >= 0)) {
@@ -137,7 +174,17 @@ export function extractCostGroups(body: unknown, now: Date = new Date()): CostEx
     }
   }
 
-  return { groups: [...groups.values()], rejectedDataPoints: rejected, reasons: [...reasons] };
+  return {
+    groups: [...groups.values()],
+    rejectedDataPoints: rejected,
+    reasons: [...reasons],
+    diagnostics: {
+      metricNames: capped(metricNames),
+      costPoints,
+      costTemporalities: capped(costTemporalities),
+      rejectedAttributeKeys: capped([...rejectedAttributeKeys].sort()),
+    },
+  };
 }
 
 // The ExportMetricsServiceResponse body: empty on full success, partialSuccess
