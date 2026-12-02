@@ -8,6 +8,13 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
 ## [Unreleased]
 
 ### Added
+- `POST /otlp/v1/metrics`: an OTLP/HTTP JSON receiver for Claude Code's
+  OpenTelemetry metrics. `claude_code.cost.usage` points are summed per
+  session and recorded as interactive usage, the same as `POST /usage`, so
+  clients that never run a statusline (such as the desktop app) are counted
+  too. The license comes from a `pinboard.linux_user` resource attribute;
+  only delta temporality is accepted. Nothing else from the payload is
+  stored.
 - A quality card in the Usage view: per ISO week over the last 8 weeks, the
   send-back rate (moves into `rework` from any status, over the tasks that
   reached `review` or `done`) and runs per finished task (handoffs over the

@@ -26,6 +26,7 @@ import {
 } from "./db/schema.js";
 import { mergeChecklist, parseChecklist, parseChecklistPatch } from "./checklist.js";
 import { getCostRollup, getUsageSummary, InteractiveDedupe, licenseIdForLinuxUser, runDailyDigest } from "./usage.js";
+import { extractCostGroups, otlpResponse } from "./otlp.js";
 import { isSystemStatus, isTaskPhase, phasesToStatuses, statusPhase, systemStatusRoute } from "./task-status.js";
 import { canonicalStatus, normalizeTaskEnums, parentMap, storyRollup, storyShouldComplete, isTerminalStatus, type StoryRollup, dependencySatisfied, isReviewMode, REVIEW_MODES, isReasoningEffort, REASONING_EFFORTS, effectiveReasoningEffort } from "./task-model.js";
 import { mergeBlockers, reworkStackedDependents, stackOnFor } from "./dependencies.js";
@@ -1790,6 +1791,41 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(201).send({ id, duplicate: false });
     },
   );
+
+  // Claude Code's OpenTelemetry metrics over OTLP/HTTP JSON (see otlp.ts):
+  // the cost metric becomes interactive usage events, recorded like POST
+  // /usage above and never gated. A body with no cost points never touches
+  // the database. A failed insert surfaces as a 500, which OTLP exporters do
+  // not retry, so a half-written export is never written twice.
+  app.post("/otlp/v1/metrics", async (req, reply) => {
+    const body = req.body;
+    if (body === null || typeof body !== "object" || Array.isArray(body)) {
+      throw badRequest("expected an OTLP ExportMetricsServiceRequest JSON object");
+    }
+    const { groups, rejectedDataPoints, reasons } = extractCostGroups(body);
+    let rejected = rejectedDataPoints;
+    const why = [...reasons];
+    if (groups.length > 0) {
+      const licenseRows = await db.select({ id: licenses.id, linuxUser: licenses.linuxUser }).from(licenses);
+      for (const group of groups) {
+        const licenseId = licenseIdForLinuxUser(licenseRows, group.linuxUser);
+        if (licenseId === null) {
+          rejected += group.points;
+          const reason = `no license runs as linux user '${group.linuxUser}'`;
+          if (!why.includes(reason)) why.push(reason);
+          continue;
+        }
+        await recordUsageEvent({
+          costUsd: group.costUsd,
+          source: "interactive",
+          licenseId,
+          sessionId: group.sessionId,
+          occurredAt: group.occurredAt,
+        });
+      }
+    }
+    return reply.code(200).send(otlpResponse(rejected, why));
+  });
 
   // an interactive Claude Code session touched these tasks (a hook that saw
   // `work task show <id>` and the like). Unknown task ids are skipped; see
