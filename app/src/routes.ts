@@ -1797,17 +1797,20 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   // /usage above and never gated. A body with no cost points never touches
   // the database. A failed insert surfaces as a 500, which OTLP exporters do
   // not retry, so a half-written export is never written twice.
-  app.post("/otlp/v1/metrics", async (req, reply) => {
+  //
+  // The /otlp/:linuxUser/v1/metrics form carries the linux user in the path
+  // for clients whose own OTEL_RESOURCE_ATTRIBUTES hides the
+  // pinboard.linux_user attribute (the desktop app does). A path segment,
+  // because Claude Code's exporter drops a query string from the endpoint.
+  const otlpMetrics = async (req: FastifyRequest, reply: FastifyReply) => {
     const body = req.body;
     if (body === null || typeof body !== "object" || Array.isArray(body)) {
       throw badRequest("expected an OTLP ExportMetricsServiceRequest JSON object");
     }
-    // The `linuxUser` query parameter stands in when the client's own
-    // OTEL_RESOURCE_ATTRIBUTES hides the pinboard.linux_user attribute.
     // Any short value is taken; the license lookup below decides whether it
     // names a user (licenses carry no username pattern to check against).
-    const queryUser = (req.query as { linuxUser?: unknown }).linuxUser;
-    const fallbackUser = typeof queryUser === "string" && queryUser.length > 0 && queryUser.length <= 64 ? queryUser : undefined;
+    const pathUser = (req.params as { linuxUser?: string }).linuxUser;
+    const fallbackUser = pathUser !== undefined && pathUser.length > 0 && pathUser.length <= 64 ? pathUser : undefined;
     const { groups, rejectedDataPoints, reasons, diagnostics } = extractCostGroups(body, new Date(), fallbackUser);
     let rejected = rejectedDataPoints;
     let recorded = 0;
@@ -1839,7 +1842,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
     // so a dropped export can be diagnosed from the container log.
     const summary = {
       ...diagnostics,
-      linuxUserQuery: queryUser === undefined ? "absent" : fallbackUser === undefined ? "ignored" : "present",
+      linuxUserPath: pathUser === undefined ? "absent" : fallbackUser === undefined ? "ignored" : "present",
       recorded,
       rejected,
       reasons: logReasons,
@@ -1848,7 +1851,9 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
     else if (diagnostics.costPoints > 0) req.log.info({ otlp: summary }, "otlp export");
     else req.log.debug({ otlp: summary }, "otlp export");
     return reply.code(200).send(otlpResponse(rejected, why));
-  });
+  };
+  app.post("/otlp/v1/metrics", otlpMetrics);
+  app.post("/otlp/:linuxUser/v1/metrics", otlpMetrics);
 
   // an interactive Claude Code session touched these tasks (a hook that saw
   // `work task show <id>` and the like). Unknown task ids are skipped; see

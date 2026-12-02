@@ -223,12 +223,18 @@ test("POST /otlp/v1/metrics refuses protobuf with 415", async () => {
   assert.equal(res.statusCode, 415);
 });
 
-test("POST /otlp/v1/metrics ignores an over-long linuxUser query parameter", async () => {
+test("POST /otlp/:linuxUser/v1/metrics ignores an over-long linux user in the path", async () => {
   const noUser = { attributes: [], droppedAttributesCount: 0 };
   const body = exportOf([costMetric([{ attributes: [str("session.id", "s-1")], asDouble: 1 }])], noUser);
-  const res = await app.inject({ method: "POST", url: `/otlp/v1/metrics?linuxUser=${"u".repeat(65)}`, payload: body });
+  const res = await app.inject({ method: "POST", url: `/otlp/${"u".repeat(65)}/v1/metrics`, payload: body });
   assert.equal(res.statusCode, 200);
   assert.equal(res.json().partialSuccess.rejectedDataPoints, 1);
+});
+
+test("POST /otlp/:linuxUser/v1/metrics is served like the bare path", async () => {
+  const res = await app.inject({ method: "POST", url: "/otlp/alice/v1/metrics", payload: exportOf([sessionCount]) });
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.json(), {});
 });
 
 test("POST /otlp/v1/metrics reports rejected points as partialSuccess", async () => {
