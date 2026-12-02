@@ -7,9 +7,9 @@
 // Points are summed per (linux user, session) so one export becomes one
 // interactive usage event per session. The linux user comes from a resource
 // attribute each machine sets in its settings env,
-// OTEL_RESOURCE_ATTRIBUTES=pinboard.linux_user=<user>, or failing that from a
-// `linuxUser` query parameter on the endpoint URL. The fallback exists because
-// a client may start Claude Code with its own OTEL_RESOURCE_ATTRIBUTES, which
+// OTEL_RESOURCE_ATTRIBUTES=pinboard.linux_user=<user>, or failing that from the
+// endpoint path (/otlp/<user>/v1/metrics). The fallback exists because a
+// client may start Claude Code with its own OTEL_RESOURCE_ATTRIBUTES, which
 // then wins over the one in settings.
 
 export const COST_METRIC = "claude_code.cost.usage";
@@ -147,7 +147,7 @@ export function extractCostGroups(
           const sessionId = attrs.get(SESSION_ATTRIBUTE);
           const value = pointValue(point);
           if (!linuxUser) {
-            reject(`missing ${LINUX_USER_ATTRIBUTE} resource attribute and no linuxUser query parameter`, attrs);
+            reject(`missing ${LINUX_USER_ATTRIBUTE} resource attribute and no linux user in the endpoint path`, attrs);
             continue;
           }
           if (!sessionId) {
