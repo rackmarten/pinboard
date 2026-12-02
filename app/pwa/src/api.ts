@@ -684,6 +684,24 @@ export function getCostRollup(): Promise<CostRollup> {
   return api("/usage/rollup");
 }
 
+// send-back rate and runs per finished task, per ISO week and project (see
+// app/src/quality.ts). projectId null is every project together.
+export interface QualityRow {
+  week: string;
+  weekStart: string;
+  projectId: number | null;
+  sentBack: number;
+  reachedReviewOrDone: number;
+  sendBackRate: number | null;
+  handoffs: number;
+  done: number;
+  runsPerDone: number | null;
+}
+
+export function getQuality(weeks = 8): Promise<QualityRow[]> {
+  return api(`/usage/quality?weeks=${weeks}`);
+}
+
 // the operator's own activity (see activity-tracker.ts) and the
 // waiting-on-a-human figures, for the Usage view's "My time" tab.
 export interface MySettings {
