@@ -1802,9 +1802,18 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
     if (body === null || typeof body !== "object" || Array.isArray(body)) {
       throw badRequest("expected an OTLP ExportMetricsServiceRequest JSON object");
     }
-    const { groups, rejectedDataPoints, reasons } = extractCostGroups(body);
+    // The `linuxUser` query parameter stands in when the client's own
+    // OTEL_RESOURCE_ATTRIBUTES hides the pinboard.linux_user attribute.
+    // Any short value is taken; the license lookup below decides whether it
+    // names a user (licenses carry no username pattern to check against).
+    const queryUser = (req.query as { linuxUser?: unknown }).linuxUser;
+    const fallbackUser = typeof queryUser === "string" && queryUser.length > 0 && queryUser.length <= 64 ? queryUser : undefined;
+    const { groups, rejectedDataPoints, reasons, diagnostics } = extractCostGroups(body, new Date(), fallbackUser);
     let rejected = rejectedDataPoints;
+    let recorded = 0;
     const why = [...reasons];
+    // the log's copy of the reasons, without the user names `why` carries
+    const logReasons = [...reasons];
     if (groups.length > 0) {
       const licenseRows = await db.select({ id: licenses.id, linuxUser: licenses.linuxUser }).from(licenses);
       for (const group of groups) {
@@ -1813,6 +1822,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
           rejected += group.points;
           const reason = `no license runs as linux user '${group.linuxUser}'`;
           if (!why.includes(reason)) why.push(reason);
+          if (!logReasons.includes("no license for linux user")) logReasons.push("no license for linux user");
           continue;
         }
         await recordUsageEvent({
@@ -1822,8 +1832,21 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
           sessionId: group.sessionId,
           occurredAt: group.occurredAt,
         });
+        recorded++;
       }
     }
+    // One line per export with names and counts only, never attribute values,
+    // so a dropped export can be diagnosed from the container log.
+    const summary = {
+      ...diagnostics,
+      linuxUserQuery: queryUser === undefined ? "absent" : fallbackUser === undefined ? "ignored" : "present",
+      recorded,
+      rejected,
+      reasons: logReasons,
+    };
+    if (rejected > 0) req.log.warn({ otlp: summary }, "otlp export: cost points dropped");
+    else if (diagnostics.costPoints > 0) req.log.info({ otlp: summary }, "otlp export");
+    else req.log.debug({ otlp: summary }, "otlp export");
     return reply.code(200).send(otlpResponse(rejected, why));
   });
 

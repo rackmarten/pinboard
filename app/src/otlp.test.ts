@@ -133,6 +133,38 @@ test("rejects points without a linux user or a session id", () => {
   assert.equal(out.groups.length, 0);
   assert.equal(out.rejectedDataPoints, 2);
   assert.equal(out.reasons.length, 2);
+  // the log gets the attribute keys of rejected points, never their values
+  assert.deepEqual(out.diagnostics.rejectedAttributeKeys, ["os.type", "pinboard.linux_user", "service.name", "service.version", "session.id"]);
+  assert.ok(!JSON.stringify(out.diagnostics).includes("alice"));
+});
+
+test("a linuxUser fallback fills in for a missing attribute, never over a present one", () => {
+  const noUser = { attributes: [str("service.name", "claude-code")], droppedAttributesCount: 0 };
+  const point = { attributes: [str("session.id", "s-1")], timeUnixNano: T1, asDouble: 0.5 };
+  const now = new Date("2026-12-02T10:50:00Z");
+  const missing = extractCostGroups(exportOf([costMetric([point])], noUser), now, "bob");
+  assert.deepEqual(missing.groups.map((g) => [g.linuxUser, g.costUsd]), [["bob", 0.5]]);
+  assert.equal(missing.rejectedDataPoints, 0);
+  const present = extractCostGroups(exportOf([costMetric([point])]), now, "bob");
+  assert.deepEqual(present.groups.map((g) => g.linuxUser), ["alice"]);
+});
+
+test("diagnostics name the metrics, cost points and temporalities seen", () => {
+  const out = extractCostGroups(
+    exportOf([sessionCount, costMetric([{ attributes: pointAttrs("s-1", "m"), timeUnixNano: T1, asDouble: 1 }], 2)]),
+  );
+  assert.deepEqual(out.diagnostics.metricNames, ["claude_code.session.count", "claude_code.cost.usage"]);
+  assert.equal(out.diagnostics.costPoints, 1);
+  assert.deepEqual(out.diagnostics.costTemporalities, ["cumulative"]);
+});
+
+test("diagnostics are capped in count and length, whatever the payload holds", () => {
+  const metrics = Array.from({ length: 30 }, (_, i) => ({ name: `m${i}-${"x".repeat(100)}` }));
+  const out = extractCostGroups(exportOf([...metrics, costMetric([], "AGGREGATION_TEMPORALITY_DELTA" as unknown as number)]));
+  assert.equal(out.diagnostics.metricNames.length, 21);
+  assert.equal(out.diagnostics.metricNames.at(-1), "+11 more");
+  assert.ok(out.diagnostics.metricNames.every((n) => n.length <= 64));
+  assert.deepEqual(out.diagnostics.costTemporalities, ["other"]);
 });
 
 test("skips zero-cost points without rejecting them, rejects negative or non-numeric ones", () => {
@@ -151,7 +183,9 @@ test("skips zero-cost points without rejecting them, rejects negative or non-num
 
 test("tolerates bodies that are not OTLP at all", () => {
   for (const body of [{}, { resourceMetrics: "x" }, { resourceMetrics: [null, { scopeMetrics: [{ metrics: [null] }] }] }]) {
-    assert.deepEqual(extractCostGroups(body), { groups: [], rejectedDataPoints: 0, reasons: [] });
+    const out = extractCostGroups(body);
+    assert.deepEqual([out.groups, out.rejectedDataPoints, out.reasons], [[], 0, []]);
+    assert.equal(out.diagnostics.costPoints, 0);
   }
 });
 
@@ -187,6 +221,14 @@ test("POST /otlp/v1/metrics refuses protobuf with 415", async () => {
     payload: Buffer.from([0x0a, 0x00]),
   });
   assert.equal(res.statusCode, 415);
+});
+
+test("POST /otlp/v1/metrics ignores an over-long linuxUser query parameter", async () => {
+  const noUser = { attributes: [], droppedAttributesCount: 0 };
+  const body = exportOf([costMetric([{ attributes: [str("session.id", "s-1")], asDouble: 1 }])], noUser);
+  const res = await app.inject({ method: "POST", url: `/otlp/v1/metrics?linuxUser=${"u".repeat(65)}`, payload: body });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json().partialSuccess.rejectedDataPoints, 1);
 });
 
 test("POST /otlp/v1/metrics reports rejected points as partialSuccess", async () => {

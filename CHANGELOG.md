@@ -12,9 +12,12 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
   OpenTelemetry metrics. `claude_code.cost.usage` points are summed per
   session and recorded as interactive usage, the same as `POST /usage`, so
   clients that never run a statusline (such as the desktop app) are counted
-  too. The license comes from a `pinboard.linux_user` resource attribute;
-  only delta temporality is accepted. Nothing else from the payload is
-  stored.
+  too. The license comes from a `pinboard.linux_user` resource attribute,
+  or from a `linuxUser` query parameter on the endpoint when a client's own
+  `OTEL_RESOURCE_ATTRIBUTES` hides it; only delta temporality is accepted.
+  Nothing else from the payload is stored. Each export logs one line with
+  metric names, counts and the reasons for any dropped points, without
+  attribute values.
 - A quality card in the Usage view: per ISO week over the last 8 weeks, the
   send-back rate (moves into `rework` from any status, over the tasks that
   reached `review` or `done`) and runs per finished task (handoffs over the
