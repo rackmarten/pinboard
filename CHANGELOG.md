@@ -8,6 +8,16 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
 ## [Unreleased]
 
 ### Added
+- Usage tracking through server-kit and ui-kit, sent to a central usage
+  ingest at `USAGE_ENDPOINT` (off while unset): one event per API call
+  (route pattern, method, status, duration), the PWA's views, active time
+  per screen and `data-module`, and `data-track` clicks, plus an inventory
+  of the API routes, screens and features. Each event names its actor and
+  surface: the PWA is the person behind it, `x-pinboard-actor` keeps its
+  type (`human`, `agent`, `foreman` or `system`; foreman's older
+  `system:foreman` and `agent:foreman-releases` read as `foreman`), with
+  `cli` for a named human or agent and `api` for foreman and system
+  callers. The "My time" tab links to `USAGE_DASHBOARD_URL`.
 - `POST /otlp/v1/metrics`: an OTLP/HTTP JSON receiver for Claude Code's
   OpenTelemetry metrics. `claude_code.cost.usage` points are summed per
   session and recorded as interactive usage, the same as `POST /usage`, so
@@ -116,6 +126,9 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
   never toward the period or session spend that gates dispatch.
 
 ### Changed
+- The "My time" tab keeps only the "waiting on a human" table and a link to
+  the usage dashboard. `GET /usage/my-time` returns `{weeks, waiting,
+  usageDashboardUrl}` and no longer takes `days`.
 - Only the manual statuses (`idea`, `defined`, `queued`, `rework`, `done`,
   `rejected`) can be set by hand. The status select, the bulk edit and the
   edit form offer only those, and `PATCH /tasks/:id` and `POST /tasks`
@@ -176,6 +189,16 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
   mean. `useEffortScaling` in `PUT /settings/planner` switches it off without
   a deploy, and `GET /plan`'s `costModel` reports the line and per-effort
   means.
+
+### Removed
+- pinboard's own PWA activity tracker, replaced by ui-kit's: `POST
+  /activity`, `GET`/`PUT /me/settings` (the per-operator `usageTracking`
+  switch) and the activity half of `GET /usage/my-time`. Migration 0051
+  drops `activity_events`, `activity_minutes` and `operator_settings`.
+  `scripts/deploy.sh` copies `activity_minutes` into the usage store before
+  the new app starts, and stops the deploy if that fails or if there are
+  rows and no `USAGE_ENDPOINT` (`ACTIVITY_COPY_SKIP=1` drops them uncopied).
+  The published image alone drops them uncopied.
 
 ### Fixed
 - The readiness lint missed open-question markers written as list items,

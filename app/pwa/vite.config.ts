@@ -16,7 +16,8 @@ export default defineConfig({
   test: {
     // component tests import Vuetify, whose components import
     // their own .css files - inlining lets Vite handle those instead of Node.
-    server: { deps: { inline: ["vuetify"] } },
+    // ui-kit too, which imports Vuetify (usage-inventory.test.ts).
+    server: { deps: { inline: ["vuetify", "@rackmarten/ui-kit"] } },
   },
   build: {
     outDir: "dist",

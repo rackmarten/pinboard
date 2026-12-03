@@ -3,9 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { useDisplay } from "vuetify";
 import { AppShell, GlobalSearch, NotificationBell, type NavItem } from "@rackmarten/ui-kit";
 import { notificationSource, searchProvider } from "./app-bar.js";
-import { getAsks, getMySettings, getTaskSummaries } from "./api.js";
-import { setTracking } from "./activity-tracker.js";
-import { router, trackedRoute } from "./router.js";
+import { getAsks, getTaskSummaries } from "./api.js";
 import { REVIEW_STATUSES } from "./inbox.js";
 import { usePolling } from "./composables/usePolling.js";
 
@@ -16,6 +14,10 @@ const { lgAndUp } = useDisplay();
 // Where account avatars live, as `<base><user id>`; empty shows initials.
 // A build-time setting (AVATAR_BASE_URL, passed through as a build arg).
 const avatarBaseUrl = import.meta.env.VITE_AVATAR_BASE_URL ?? "";
+
+// AppShell's `usage`: ui-kit's tracker (views, active time per data-module,
+// data-track clicks) posts to server-kit's relay, which sends nothing on
+// unless the server has USAGE_ENDPOINT set.
 
 // I4b/I4c added the review queue and running-workers screens, so this is
 // the first real nav list - task list stayed the single surface through I1b.
@@ -28,12 +30,6 @@ async function refreshNeedsYou(): Promise<void> {
   needsYou.value = asks.filter((a) => a.kind === "question").length + review.length;
 }
 onMounted(() => refreshNeedsYou().catch(() => {}));
-// the activity tracker runs only for an operator who opted in (My time tab)
-onMounted(() =>
-  getMySettings()
-    .then((s) => setTracking(s.usageTracking, () => trackedRoute(router)))
-    .catch(() => {}),
-);
 usePolling(() => refreshNeedsYou().catch(() => {}), 30_000);
 
 const navItems = computed<NavItem[]>(() => [
@@ -64,7 +60,7 @@ const navItems = computed<NavItem[]>(() => [
 </script>
 
 <template>
-  <AppShell title="Pinboard" :nav-items="navItems" :avatar-base-url="avatarBaseUrl">
+  <AppShell title="Pinboard" :nav-items="navItems" :avatar-base-url="avatarBaseUrl" usage>
     <template #app-bar-actions>
       <GlobalSearch
         :provider="searchProvider"

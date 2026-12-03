@@ -358,6 +358,13 @@
       "when": 1795482933453,
       "tag": "0050_stories_defined",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1796310404077,
+      "tag": "0051_drop_local_activity_tracker",
+      "breakpoints": true
     }
   ]
 }
