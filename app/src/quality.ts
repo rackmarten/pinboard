@@ -2,7 +2,7 @@ import { and, eq, gte, inArray, ne } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { db } from "./db/client.js";
 import { handoffs, taskEvents, tasks } from "./db/schema.js";
-import { localDay, statusAfter, weekStart, type JournalStatusEvent } from "./activity.js";
+import { localDay, statusAfter, weekStart, type JournalStatusEvent } from "./my-time.js";
 import { canonicalStatus } from "./task-model.js";
 
 // One quality number per project and week, so a config or workflow change
@@ -16,7 +16,7 @@ import { canonicalStatus } from "./task-model.js";
 //   reached `done` that week.
 //
 // Weeks are ISO weeks (Monday 00:00, server-local, like the waiting figures
-// in activity.ts). A ratio with nothing under it is null, not 0 or Infinity.
+// in my-time.ts). A ratio with nothing under it is null, not 0 or Infinity.
 // Stories are left out: they finish on their own when their children do and
 // never run, so they would only dilute both ratios.
 

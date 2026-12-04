@@ -702,21 +702,8 @@ export function getQuality(weeks = 8): Promise<QualityRow[]> {
   return api(`/usage/quality?weeks=${weeks}`);
 }
 
-// the operator's own activity (see activity-tracker.ts) and the
-// waiting-on-a-human figures, for the Usage view's "My time" tab.
-export interface MySettings {
-  actor: string;
-  usageTracking: boolean;
-}
-
-export function getMySettings(): Promise<MySettings> {
-  return api("/me/settings");
-}
-
-export function updateMySettings(usageTracking: boolean): Promise<MySettings> {
-  return api("/me/settings", { method: "PUT", body: JSON.stringify({ usageTracking }) });
-}
-
+// the waiting-on-a-human figures and the usage dashboard link, for the
+// Usage view's "My time" tab.
 export interface WaitStat {
   count: number;
   medianHours: number | null;
@@ -733,20 +720,14 @@ export interface WaitingWeek {
 }
 
 export interface MyTime {
-  actor: string;
-  usageTracking: boolean;
-  days: number;
-  activity: {
-    totalActiveMinutes: number;
-    daily: { day: string; activeMinutes: number }[];
-    modules: { route: string; module: string; activeMinutes: number }[];
-    features: { feature: string; clicks: number }[];
-  };
+  weeks: number;
   waiting: WaitingWeek[];
+  // the central usage dashboard, null when the server has none configured
+  usageDashboardUrl: string | null;
 }
 
-export function getMyTime(days = 30, weeks = 8): Promise<MyTime> {
-  return api(`/usage/my-time?days=${days}&weeks=${weeks}`);
+export function getMyTime(weeks = 8): Promise<MyTime> {
+  return api(`/usage/my-time?weeks=${weeks}`);
 }
 
 export interface WeeklyResetSetting {

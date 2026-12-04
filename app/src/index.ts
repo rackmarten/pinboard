@@ -10,12 +10,14 @@ import { API_PREFIX, registerRoutes } from "./routes.js";
 import { registerReleaseRoutes } from "./releases-routes.js";
 import { registerAlertRoutes } from "./alerts.js";
 import { registerAskRoutes } from "./asks.js";
-import { pruneActivity, registerActivityRoutes } from "./activity.js";
+import { registerMyTimeRoutes } from "./my-time.js";
 import { registerQualityRoutes } from "./quality.js";
 import { scheduleDailyAt } from "./schedule.js";
 import { runDailyDigest } from "./usage.js";
 import { pruneJournal } from "./journal.js";
 import { integrationStatus } from "./integrations.js";
+import { resolveUsageActor } from "./identity.js";
+import { USAGE_INVENTORY } from "./usage-inventory.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -29,6 +31,16 @@ const app = await createApp({
   healthCheck: async () => {
     await sql`select 1`;
   },
+  // Which API routes, views and features are used, and by whom, sent to the
+  // central usage ingest (README's "Usage tracking"). Off while
+  // USAGE_ENDPOINT is empty. The PWA's tracker posts to server-kit's relay
+  // under /api; the views and features come from usage-inventory.ts.
+  usage: {
+    app: "pinboard",
+    endpoint: config.usage.endpoint,
+    resolveActor: resolveUsageActor,
+    inventory: USAGE_INVENTORY,
+  },
 });
 
 for (const { line } of integrationStatus(config)) app.log.info(line);
@@ -40,7 +52,7 @@ await app.register(
     await registerReleaseRoutes(api);
     await registerAlertRoutes(api);
     await registerAskRoutes(api);
-    await registerActivityRoutes(api);
+    await registerMyTimeRoutes(api);
     await registerQualityRoutes(api);
   },
   { prefix: API_PREFIX },
@@ -58,11 +70,10 @@ scheduleDailyAt(config.digest.hour, async () => {
 });
 
 // journal payloads and read notifications older than the
-// retention window, and raw activity events past theirs, once a night at 03:00.
+// retention window, once a night at 03:00.
 scheduleDailyAt(3, async () => {
   const pruned = await pruneJournal();
   app.log.info(`journal pruned: ${pruned.payloads} payloads, ${pruned.notifications} notifications`);
-  app.log.info(`activity pruned: ${await pruneActivity()} raw events`);
 });
 
 app.listen({ port: config.port, host: "0.0.0.0" }, (err) => {

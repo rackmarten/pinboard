@@ -43,8 +43,11 @@ services:
       # /app/secrets/global.env, whose values win over .env's.
       # Reverse-proxy auth for root grants - see README's "Root access".
       PINBOARD_PROXY_SECRET: ${PINBOARD_PROXY_SECRET:-}
-      # Per-person identity behind that proxy - see README's "Operator time tracking".
+      # Per-person identity behind that proxy - see README's "Usage tracking".
       PINBOARD_USER_HEADER: ${PINBOARD_USER_HEADER:-}
+      # Usage ingest and its dashboard - see README's "Usage tracking".
+      USAGE_ENDPOINT: ${USAGE_ENDPOINT:-}
+      USAGE_DASHBOARD_URL: ${USAGE_DASHBOARD_URL:-}
       # Daily digest mail. User/pass/port come from env_file.
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_TLS_SERVERNAME: ${SMTP_TLS_SERVERNAME:-}

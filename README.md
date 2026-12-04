@@ -138,7 +138,7 @@ runs past it.
 | `BACKUP_RETENTION_DAYS`, `BACKUP_KEEP_MIN` | `7`, `3` | Dump retention |
 
 Optional integrations, each off until its variables are set (startup logs one
-`mail:`, `push:` and `root grants:` line saying which are on):
+`mail:`, `push:`, `root grants:` and `usage tracking:` line saying which are on):
 
 | Integration | Variables |
 | --- | --- |
@@ -146,6 +146,7 @@ Optional integrations, each off until its variables are set (startup logs one
 | Phone push via [ntfy](https://ntfy.sh) | `NTFY_URL`, `NTFY_TOKEN_PINBOARD`, `NTFY_TOPIC`, `PUSH_QUIET_START`/`END`, `PUSH_DIGEST_AT`, `PUSH_TIME_ZONE` |
 | Reverse-proxy root grants | `PINBOARD_PROXY_SECRET` |
 | Per-person identity behind a reverse proxy | `PINBOARD_PROXY_SECRET`, `PINBOARD_USER_HEADER` |
+| Usage tracking to a central usage store | `USAGE_ENDPOINT`, `USAGE_DASHBOARD_URL` |
 
 There is no login screen: pinboard trusts its network. Keep it on a private
 network or behind an authenticating reverse proxy, never directly on the
@@ -190,7 +191,7 @@ the root. Old root API calls are no longer aliased.
 | `GET /tasks/:id/root-grant` | Root grant state: `{ active, ctids, expiresAt, grantedAt, grantedBy }`. What a root proxy asks before every call |
 | `POST /tasks/:id/root-grant` | Operator only (see "Root access"): `{ ttlHours? }` (default 4, max 24) grants the task's `rootScope` and queues it |
 | `DELETE /tasks/:id/root-grant` | Revoke a grant now. Open to anyone |
-| `GET /events?taskId=&projectId=&beforeId=&limit=&types=&since=&until=&to=` | The journal: every task, project, chat and config change, newest first, keyset-paged by `beforeId`. `since`/`until` (ISO dates, a malformed one is a 400) bound `createdAt`; `to=<status>` keeps only status transitions into that status (the `status` and `pipeline` events), e.g. `to=rework&since=...` for the past week's reworks. Writes with no explicit `actorType`/`actorName` are attributed from `x-pinboard-actor: <type>:<name>`, else `x-pinboard-client: pwa` (human/operator, or human/`<user>` behind a proxy that names people, see "Operator time tracking"), else `system/api`. Payloads older than 3 months are pruned nightly at 03:00; the rows stay |
+| `GET /events?taskId=&projectId=&beforeId=&limit=&types=&since=&until=&to=` | The journal: every task, project, chat and config change, newest first, keyset-paged by `beforeId`. `since`/`until` (ISO dates, a malformed one is a 400) bound `createdAt`; `to=<status>` keeps only status transitions into that status (the `status` and `pipeline` events), e.g. `to=rework&since=...` for the past week's reworks. Writes with no explicit `actorType`/`actorName` are attributed from `x-pinboard-actor: <type>:<name>`, else `x-pinboard-client: pwa` (human/operator, or human/`<user>` behind a proxy that names people, see "Usage tracking"), else `system/api`. Payloads older than 3 months are pruned nightly at 03:00; the rows stay |
 | `GET /releases` | Releases view: every project with probed deploy targets, each target's deployed and default-branch sha, pending count and commits, and the project's latest Deploy-now request |
 | `PUT /releases/targets/:projectId` | foreman's probe replaces a project's targets: `{ targets: [{ host, app, deployedSha, mainSha, pendingCount, pendingCommits, probeError, release?, deployedVersion? }] }` |
 | `POST /releases/deploys` | One `deploy-service.sh` step finished: `{ repo, host, app?, sha?, outcome: succeeded\|failed, taskId?, requestId?, durationMs? }`, journaled as `deploy` |
@@ -236,9 +237,8 @@ the root. Old root API calls are no longer aliased.
 | `POST /otlp/v1/metrics` / `POST /otlp/:linuxUser/v1/metrics` | Claude Code's OpenTelemetry metrics over OTLP/HTTP JSON (protobuf is refused with 415). Only `claude_code.cost.usage` is read; every other metric and attribute (account ids, email) is ignored and never stored. Its points are summed per `(pinboard.linux_user, session.id)` and each sum is recorded exactly like `POST /usage` (source `interactive`, recorded, not gated), so a session writes one usage row per export interval it was active in (60 s by default). A row is timed at its latest point, or at server time when that is more than 10 minutes off. When the `pinboard.linux_user` attribute is missing (a client may start Claude Code with its own `OTEL_RESOURCE_ATTRIBUTES`, hiding the one in settings, as the desktop app does), the `:linuxUser` path segment (up to 64 characters) supplies it; the attribute wins when both are present. It is a path segment because Claude Code's exporter drops a query string from the endpoint. Delta temporality only (Claude Code's default); cumulative points, points without a linux user or `session.id` and users with no license are dropped and reported in an OTLP `partialSuccess`. Each export with cost points logs one line (`otlp export` at info, or a warning `otlp export: cost points dropped`; exports without cost points log at debug) with the metric names, cost point count, temporalities, whether the path named a linux user, the attribute keys of dropped points and the reasons, each list capped; attribute values and user names are never logged (the `partialSuccess` message returned to the client does name an unknown user). Returns `200` for a JSON object, `400` for anything else (including a gzip-compressed body: leave `OTEL_EXPORTER_OTLP_COMPRESSION` unset), `415` for protobuf, and `500` if an insert fails, which exporters do not retry, so that export's remaining cost is lost rather than counted twice. A machine opts in with these in its Claude Code settings `env`: `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_METRICS_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/json`, `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=<pinboard origin>/api/otlp/<the license's linux user>/v1/metrics`, `OTEL_RESOURCE_ATTRIBUTES=pinboard.linux_user=<the same user>`. Opting in replaces a `POST /usage` session-end hook on that machine: remove the hook in the same step, or the session is counted twice. Unattended agent runs, whose spend already arrives with the handoff, must opt out through command-line settings (`claude --settings '{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"0"}}'`), since the user's settings `env` takes precedence over the process environment |
 | `POST /session-links` | An interactive Claude Code session touched these tasks (e.g. a hook that saw `work task show <id>`) - body `{sessionId, cwd?, taskIds: [positive ints], at?: ISO time}` (`at` defaults to now). One row per `(sessionId, taskId)`; ids that are not tasks are skipped. A repeat report widens the first/last-seen window and replaces `cwd` only when it carries one. Returns `{linked: <rows written>}` |
 | `GET /now` | `{generatedAt, stories, finishedSessions}`. `stories`: open (not done/rejected) stories with a child in the queue, a run, the post-PR pipeline, review, `needs_input` or `rework`, or with journal or session activity on the story or a child in the last 14 days. Each has `project {id, slug, name}`, `progress {done, total}` (children, rejected ones left out), `running` (children in `in_progress`), `waiting` (`ask`: open questions on the story or a child; `review`: children in `review`; `human`: human-executor children in `queued`/`defined`), `next` (first queued child in dispatch order: priority, then oldest), `sessions` (last 3 linked to the story or a child, newest first), `interactiveCostUsd` (interactive spend of those linked sessions, each usage row once) and `lastActivityAt`. Stories waiting on something come first, then by `lastActivityAt`. `finishedSessions`: up to 20 linked sessions seen in the last 90 days, newest first, whose every task belongs to a done/rejected story (a story counts as itself, a child as its parent story, a task with no story as itself), each with the `stories` it touched |
-| `GET /me/settings` / `PUT /me/settings` | The requesting operator's own settings, `{actor, usageTracking}`; `PUT` takes `{usageTracking: boolean}`. Only a person (a PWA request) has settings: anyone else reads `false` and gets 403 on `PUT`. See "Operator time tracking" |
-| `POST /activity` | The PWA activity tracker's flush, `{entries: [{kind: "active"\|"click", minute, route, name, value}]}` (at most 1000; `active` value is seconds, 1-60; entries more than 7 days old or 5 minutes ahead are dropped). Always `204`; nothing is stored unless the requesting operator opted in. `?client=pwa` stands in for the header, since `sendBeacon` cannot set one |
-| `GET /usage/my-time?days=30&weeks=8` | The "My time" tab: the requesting operator's active minutes per day, top modules by active time and top features by clicks, plus everyone's waiting-on-a-human figures per week (`waiting[]`: `asks`, `review`, `defined`, `humanQueued`, each `{count, medianHours, meanHours, totalHours}`) |
+| `POST /usage/events` | server-kit's usage relay for the PWA's tracker (views, active time, `data-track` clicks), stamped with the caller the server resolves and passed on to `USAGE_ENDPOINT`. Always `204`. See "Usage tracking" |
+| `GET /usage/my-time?weeks=8` | The "My time" tab: everyone's waiting-on-a-human figures per week (`waiting[]`: `asks`, `review`, `defined`, `humanQueued`, each `{count, medianHours, meanHours, totalHours}`), plus `usageDashboardUrl` (`USAGE_DASHBOARD_URL`, or null) |
 | `POST /plan/session-limit` | record where Claude said the 5h session window actually resets - body `{resetsAt, licenseId?, taskId?, rawError?}`. foreman posts this after parsing `You've hit your session limit - resets <time> (UTC)` out of a failed run. This is the only ground truth pinboard gets about the boundary; everything else is inferred from spend |
 | `POST /plan/session-reset` | Body `{licenseId?}`. Forget the seat's derived session spend and any session-limit report made before now, so dispatch can resume when pinboard's estimate is wrong. Returns the license |
 | `GET /plan/session-limit?licenseId=` | The currently-live reported reset for a license, or `null` once it has passed. Diagnostic - the plan already folds it in - but it answers "why is the dispatcher asleep?" in one call |
@@ -457,41 +457,73 @@ the handbacks that resume an agent are increment 3. Until then this pinboard
 simply never sees a task in a pipeline status.
 
 
-### Operator time tracking
+### Usage tracking
 
-The Usage view's "My time" tab shows how an operator spends time in
-pinboard and how long work waits on a person. It is **opt-in per operator
-and off by default**: a fresh install records nothing about anyone. Turn it
-on with the switch on that tab (or `PUT /api/me/settings
-{"usageTracking": true}` with `x-pinboard-client: pwa`).
+pinboard reports which API routes, screens and features are used, and by
+whom, to a central usage store, through `@rackmarten/server-kit`'s and
+`@rackmarten/ui-kit`'s usage tracking. It is off until `USAGE_ENDPOINT`
+points at a usage ingest (the server-kit contract, `POST /v1/events` and
+`/v1/inventory`); unset, nothing is recorded or sent. Sending is
+fire-and-forget: an unreachable ingest loses events, it never fails a
+request.
 
-While it is on, the PWA records, per minute:
+What is recorded:
 
-- **Active time** per route (`/tasks/:id`, not the task) and module (the
-  closest `data-module` panel around what was last touched, else the
-  route's own name). Active means the tab is visible, the window has focus,
-  and there was mouse, keyboard, touch or scroll input in the last 30
-  seconds.
-- **Clicks** on primary actions marked `data-track="<feature>"` (queue,
-  approve, reject, veto, answer, comment, deploy now, ...). Nothing about
-  what was clicked on (no task ids, no text).
+- **API calls**: one event per request, with the route pattern
+  (`/api/tasks/:id`, never the URL), method, status, duration, actor and
+  surface.
+- **The PWA** (AppShell's tracker, posting to `POST /api/usage/events`): a
+  view per screen (`/tasks/:id`, not the task), active seconds per minute,
+  screen and module (the closest `data-module` panel around what was last
+  touched; active means the tab is visible, the window has focus and there
+  was input in the last 30 seconds), and a click per element marked
+  `data-track="<feature>"` (queue, approve, reject, veto, answer, comment,
+  deploy now, ...).
+- **Inventory**: on startup, the API routes plus the PWA's screens and
+  features (`app/src/usage-inventory.ts`, regenerated by
+  `UPDATE_USAGE_INVENTORY=1 npm test` in `app/pwa`; the test fails while it
+  is stale), which is what "never used" is measured against.
 
-Counts are batched in the browser and sent every minute and when the page
-is hidden. Raw events (`activity_events`) are deleted after 90 days by the
-nightly 03:00 job; per-minute totals (`activity_minutes`) are kept.
+Never ids, free text, request bodies or query strings.
 
-"Operator" is the identity the journal uses for the request. Without a
-login, every browser is the same `human:operator`. Behind a reverse proxy
-that knows who is calling, set `PINBOARD_USER_HEADER` to the header it puts
-the person's user id in; pinboard trusts that header only on requests that
-also carry `PINBOARD_PROXY_SECRET`, and then each person has their own
-setting, their own numbers and their own name in the journal.
+Who the actor is, by the headers pinboard already knows (`identity.ts`'s
+`usageActor`):
 
-The "waiting on a human" table records nothing new: it is derived from the
-journal and asks, per week the wait ended: how long questions took to be
-answered, how long tasks sat in `review`, how long `defined` agent tasks
-waited to be queued, and how long human-executor tasks sat in `queued`.
-Journal payloads are pruned after three months, so older weeks read empty.
+| Caller | Sends | Actor | Surface |
+| --- | --- | --- | --- |
+| The PWA | `x-pinboard-client: pwa` (tracker: `x-homelab-client: pwa`, `?client=pwa`) | `human:operator`, or `human:<user>` behind a proxy that names people | `pwa` |
+| `work` CLI run by a person | `x-pinboard-actor: human:<os user>` | `human` | `cli` |
+| `work` from a Claude Code session, or an agent foreman runs | `x-pinboard-actor: agent:<name>` (`WORK_ACTOR_TYPE`/`WORK_ACTOR_NAME`, else `agent:<os user>` inside Claude Code) | `agent` | `cli` |
+| foreman's dispatcher, chat, pipeline and releases services | `x-pinboard-actor: foreman:<service>` (older foreman: `system:foreman`, `agent:foreman-releases`) | `foreman` | `api` |
+| Scripts naming themselves (`system:pinboard-backup`, ...) | `x-pinboard-actor: system:<name>` | `system` | `api` |
+| Anything else | nothing | `system:api` | `api` |
+
+`x-homelab-actor: <type>:<name>` (server-kit's own header) is honoured too
+and wins over these. The headers are self-asserted: they label usage, they
+don't authenticate.
+
+Without a login every browser is the same `human:operator`. Behind a reverse
+proxy that knows who is calling, set `PINBOARD_USER_HEADER` to the header it
+puts the person's user id in; pinboard trusts that header only on requests
+that also carry `PINBOARD_PROXY_SECRET`, and then each person has their own
+name in the usage data and the journal.
+
+The Usage view's "My time" tab links to the usage dashboard
+(`USAGE_DASHBOARD_URL`) and keeps the "waiting on a human" table, which
+records nothing new: it is derived from the journal and asks, per week the
+wait ended: how long questions took to be answered, how long tasks sat in
+`review`, how long `defined` agent tasks waited to be queued, and how long
+human-executor tasks sat in `queued`. Journal payloads are pruned after
+three months, so older weeks read empty.
+
+Before this, the PWA had a tracker of its own, opt-in per operator, kept in
+`activity_events` and `activity_minutes`. Migration 0051 drops those tables
+(and `operator_settings`); `scripts/deploy.sh` first copies
+`activity_minutes` into the usage store (`app/src/activity-copy.ts`), and
+stops the deploy, with the old version still running, if that fails or if
+there are rows and no `USAGE_ENDPOINT`. `ACTIVITY_COPY_SKIP=1
+./scripts/deploy.sh` drops them uncopied instead. An install that runs the
+published image without `scripts/deploy.sh` drops them uncopied.
 
 ## Local development
 

@@ -59,6 +59,17 @@ export COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml:docker-compose.dev.yml}"
 
 docker compose build --pull app
 docker compose pull db
+
+# One-off, while the retired activity tracker's tables still exist: copy
+# what it recorded into the usage store (USAGE_ENDPOINT) before the new app's
+# migration drops them. It runs from the new image against the running
+# database; a failed copy, or rows with no USAGE_ENDPOINT to copy them to,
+# stops the deploy here with the old app still up (ACTIVITY_COPY_SKIP=1 drops
+# them uncopied instead). A no-op once the tables are gone. See
+# app/src/activity-copy.ts.
+docker compose up -d --wait db
+docker compose run --rm --no-deps -e ACTIVITY_COPY_SKIP app node dist/copy-activity.js
+
 docker compose up -d
 
 echo "Deployment completed."

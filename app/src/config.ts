@@ -82,4 +82,11 @@ export const config = {
   identity: {
     userHeader: (process.env.PINBOARD_USER_HEADER ?? "").trim().toLowerCase(),
   },
+  // server-kit's usage tracking: the central usage ingest's base URL, and
+  // the dashboard that reports it (linked from the Usage view's "My time"
+  // tab). Empty endpoint = nothing is recorded or sent.
+  usage: {
+    endpoint: (process.env.USAGE_ENDPOINT ?? "").trim(),
+    dashboardUrl: (process.env.USAGE_DASHBOARD_URL ?? "").trim(),
+  },
 };

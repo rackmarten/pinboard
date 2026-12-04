@@ -19,7 +19,8 @@ const resetSetting = ref<WeeklyResetSetting | null>(null);
 const loading = ref(false);
 const error = ref<string | null>(null);
 const view = ref<"chart" | "table">("chart");
-// "spend" is the cost view below; "my-time" is the operator's own activity.
+// "spend" is the cost view below; "my-time" is how long work waits on a
+// person, plus a link to the usage dashboard.
 const tab = ref<"spend" | "my-time">("spend");
 const sendingDigest = ref(false);
 const digestResult = ref<string | null>(null);

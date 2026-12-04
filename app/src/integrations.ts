@@ -6,6 +6,7 @@ export interface IntegrationConfig {
   smtp: { host: string; user: string; pass: string };
   ntfy: { url: string; token: string };
   rootGrants: { proxySecret: string; operatorIps: string[] };
+  usage: { endpoint: string };
 }
 
 export interface IntegrationStatus {
@@ -18,6 +19,7 @@ export function integrationStatus(cfg: IntegrationConfig): IntegrationStatus[] {
   const mail = Boolean(cfg.smtp.host && cfg.smtp.user && cfg.smtp.pass);
   const push = Boolean(cfg.ntfy.url && cfg.ntfy.token);
   const grants = Boolean(cfg.rootGrants.proxySecret && cfg.rootGrants.operatorIps.length > 0);
+  const usage = Boolean(cfg.usage.endpoint);
   return [
     {
       name: "mail",
@@ -35,6 +37,11 @@ export function integrationStatus(cfg: IntegrationConfig): IntegrationStatus[] {
       line: grants
         ? "root grants: on"
         : "root grants: off (set PINBOARD_PROXY_SECRET and OPERATOR_DEVICE_IPS behind a reverse proxy to enable)",
+    },
+    {
+      name: "usage",
+      enabled: usage,
+      line: usage ? "usage tracking: on" : "usage tracking: off (set USAGE_ENDPOINT to send usage events to a usage ingest)",
     },
   ];
 }

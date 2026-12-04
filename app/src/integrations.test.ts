@@ -18,6 +18,8 @@ const COMPOSE_ENV_WITH_ONLY_PASSWORD: Record<string, string> = {
   PUSH_QUIET_START: "1",
   PUSH_QUIET_END: "9",
   PUSH_DIGEST_AT: "9",
+  USAGE_ENDPOINT: "",
+  USAGE_DASHBOARD_URL: "",
 };
 
 test("config loads with only a database password and every integration is off", () => {
@@ -38,6 +40,7 @@ test("config loads with only a database password and every integration is off", 
       ["mail", false],
       ["push", false],
       ["root-grants", false],
+      ["usage", false],
     ],
   );
   for (const s of status) assert.match(s.line, /: off \(/);
@@ -54,11 +57,12 @@ test("config without DATABASE_URL still fails loudly", () => {
 });
 
 test("each integration turns on only when all of its values are set", () => {
-  const off = { smtp: { host: "", user: "", pass: "" }, ntfy: { url: "", token: "" }, rootGrants: { proxySecret: "", operatorIps: [] } };
+  const off = { smtp: { host: "", user: "", pass: "" }, ntfy: { url: "", token: "" }, rootGrants: { proxySecret: "", operatorIps: [] }, usage: { endpoint: "" } };
   const on = {
     smtp: { host: "mail", user: "u", pass: "p" },
     ntfy: { url: "http://ntfy", token: "t" },
     rootGrants: { proxySecret: "s", operatorIps: ["100.64.0.1"] },
+    usage: { endpoint: "http://usage-ingest:8080" },
   };
   assert.ok(integrationStatus(off).every((s) => !s.enabled));
   assert.ok(integrationStatus(on).every((s) => s.enabled));
