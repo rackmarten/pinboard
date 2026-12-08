@@ -8,6 +8,15 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
 ## [Unreleased]
 
 ### Added
+- `POST /session-links` takes a `cwd` without `taskIds` (a session-start
+  hook) and attributes the session to a project: a path segment equal,
+  case-insensitively, to a project's slug or the repo name of its
+  `localPath`, the deepest match winning, Windows paths included. The
+  session's interactive spend can then be summed per project per day. The
+  response adds `projectId`.
+- Planner settings `interactiveSharePercent` (default 40) and `burstPercent`
+  (default 10) in `GET`/`PUT /settings/planner`, for the coming daily
+  budget pacing. Stored only, nothing reads them yet.
 - Usage tracking through server-kit and ui-kit, sent to a central usage
   ingest at `USAGE_ENDPOINT` (off while unset): one event per API call
   (route pattern, method, status, duration), the PWA's views, active time
@@ -122,8 +131,8 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
   session (`{costUsd, source: "interactive", linuxUser, sessionId}`), with the
   license resolved from its Linux user. A repeat of the same session and cost
   within a minute is stored once. Interactive spend counts toward the
-  governor's calibration and shows as its own figure in the usage view, but
-  never toward the period or session spend that gates dispatch.
+  period and session spend that gates dispatch and the governor's
+  calibration, and shows as its own figure in the usage view.
 - A handoff records the `model` the run used, shown on the task page's
   handoff panel with its cost.
 - `GET /api/usage/models?since=` compares models: runs, total and mean cost

@@ -37,6 +37,7 @@ import { config } from "./config.js";
 import { actorFromHeaders, identitySettings } from "./identity.js";
 import { asksForTask } from "./asks.js";
 import { loadNow, upsertSessionLinks } from "./now.js";
+import { upsertSessionProject } from "./session-projects.js";
 import {
   ChatEventError,
   EVENTS_PER_THREAD_CAP,
@@ -59,8 +60,10 @@ import {
   validateBoolean,
   validateDayOfWeek,
   validateHour,
+  validatePercentSetting,
   validatePositiveInteger,
   validatePositiveNumber,
+  type PlannerSettings,
 } from "./settings.js";
 import {
   createBudgetPeriod,
@@ -1754,8 +1757,8 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   app.get("/usage/summary", async () => getUsageSummary());
 
   // spend reported by an interactive Claude Code session (a session-end
-  // hook), recorded for calibration and the usage view but never counted
-  // toward the budget gate - see usage.ts's UNGATED_USAGE_SOURCES. The same
+  // hook). It counts toward the period and session spend the planner gates
+  // on, the governor's calibration and the usage view. The same
   // (sessionId, costUsd) within a minute is stored once (InteractiveDedupe).
   app.post(
     "/usage",
@@ -1795,7 +1798,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
 
   // Claude Code's OpenTelemetry metrics over OTLP/HTTP JSON (see otlp.ts):
   // the cost metric becomes interactive usage events, recorded like POST
-  // /usage above and never gated. A body with no cost points never touches
+  // /usage above. A body with no cost points never touches
   // the database. A failed insert surfaces as a 500, which OTLP exporters do
   // not retry, so a half-written export is never written twice.
   //
@@ -1857,15 +1860,17 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   app.post("/otlp/:linuxUser/v1/metrics", otlpMetrics);
 
   // an interactive Claude Code session touched these tasks (a hook that saw
-  // `work task show <id>` and the like). Unknown task ids are skipped; see
-  // now.ts's upsertSessionLinks.
+  // `work task show <id>` and the like), and/or reports its cwd (a
+  // session-start hook), which attributes the session to a project. Unknown
+  // task ids are skipped; see now.ts's upsertSessionLinks and
+  // session-projects.ts.
   app.post(
     "/session-links",
     {
       schema: {
         body: {
           type: "object",
-          required: ["sessionId", "taskIds"],
+          required: ["sessionId"],
           additionalProperties: false,
           properties: {
             sessionId: { type: "string", minLength: 1 },
@@ -1877,11 +1882,14 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       },
     },
     async (req) => {
-      const body = req.body as { sessionId: string; cwd?: string; taskIds: number[]; at?: string };
+      const body = req.body as { sessionId: string; cwd?: string; taskIds?: number[]; at?: string };
+      const cwd = body.cwd || undefined;
+      if (body.taskIds === undefined && cwd === undefined) throw badRequest("taskIds or cwd is required");
       const at = body.at === undefined ? new Date() : new Date(body.at);
       if (Number.isNaN(at.getTime())) throw badRequest("at must be an ISO timestamp");
-      const linked = await upsertSessionLinks({ sessionId: body.sessionId, cwd: body.cwd, taskIds: body.taskIds, at });
-      return { linked };
+      const linked = await upsertSessionLinks({ sessionId: body.sessionId, cwd, taskIds: body.taskIds ?? [], at });
+      const projectId = cwd === undefined ? null : await upsertSessionProject({ sessionId: body.sessionId, cwd, at });
+      return { linked, projectId };
     },
   );
 
@@ -2684,8 +2692,10 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       defaultTaskCostUsd?: unknown;
       concurrencyGlobal?: unknown;
       useEffortScaling?: unknown;
+      interactiveSharePercent?: unknown;
+      burstPercent?: unknown;
     };
-    const patch: { sessionBudgetUsd?: number; defaultTaskCostUsd?: number; concurrencyGlobal?: number; useEffortScaling?: boolean } = {};
+    const patch: Partial<PlannerSettings> = {};
     try {
       if (body.sessionBudgetUsd !== undefined) {
         patch.sessionBudgetUsd = validatePositiveNumber(body.sessionBudgetUsd, "sessionBudgetUsd");
@@ -2698,6 +2708,12 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       }
       if (body.useEffortScaling !== undefined) {
         patch.useEffortScaling = validateBoolean(body.useEffortScaling, "useEffortScaling");
+      }
+      if (body.interactiveSharePercent !== undefined) {
+        patch.interactiveSharePercent = validatePercentSetting(body.interactiveSharePercent, "interactiveSharePercent");
+      }
+      if (body.burstPercent !== undefined) {
+        patch.burstPercent = validatePercentSetting(body.burstPercent, "burstPercent");
       }
     } catch (err) {
       throw badRequest(err instanceof Error ? err.message : String(err));
