@@ -1402,6 +1402,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
         permissionDenials: body.permissionDenials,
         summary: typeof body.summary === "string" ? body.summary : undefined,
         checklist,
+        model: typeof body.model === "string" && body.model ? body.model : undefined,
       })
       .returning();
     // Accumulate onto the task itself (PLAN.md's I5) - a task can pick up
