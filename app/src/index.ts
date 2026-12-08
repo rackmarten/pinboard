@@ -11,6 +11,7 @@ import { registerReleaseRoutes } from "./releases-routes.js";
 import { registerAlertRoutes } from "./alerts.js";
 import { registerAskRoutes } from "./asks.js";
 import { registerMyTimeRoutes } from "./my-time.js";
+import { registerModelUsageRoutes } from "./model-usage.js";
 import { registerQualityRoutes } from "./quality.js";
 import { scheduleDailyAt } from "./schedule.js";
 import { runDailyDigest } from "./usage.js";
@@ -54,6 +55,7 @@ await app.register(
     await registerAskRoutes(api);
     await registerMyTimeRoutes(api);
     await registerQualityRoutes(api);
+    await registerModelUsageRoutes(api);
   },
   { prefix: API_PREFIX },
 );

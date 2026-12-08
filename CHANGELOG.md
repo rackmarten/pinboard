@@ -124,6 +124,10 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
   within a minute is stored once. Interactive spend counts toward the
   governor's calibration and shows as its own figure in the usage view, but
   never toward the period or session spend that gates dispatch.
+- A handoff records the `model` the run used, shown on the task page's
+  handoff panel with its cost.
+- `GET /api/usage/models?since=` compares models: runs, total and mean cost
+  per run, and the share of tasks sent back to rework, per model.
 
 ### Changed
 - The "My time" tab keeps only the "waiting on a human" table and a link to

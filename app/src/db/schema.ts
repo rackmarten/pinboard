@@ -375,6 +375,10 @@ export const handoffs = pgTable("handoffs", {
   // optional review checklist (array of strings) the session asks the
   // reviewer to tick off. Tick state lives in checklistTicks, keyed by text.
   checklist: jsonb("checklist").$type<string[]>(),
+  // the model the session ran on (e.g. claude-sonnet-5-5), as the runner
+  // passed it to `--model`. Null on rows from before it was recorded, and on
+  // a handoff posted by a person. GET /usage/models groups by it.
+  model: text("model"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

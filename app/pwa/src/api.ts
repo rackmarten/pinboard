@@ -1348,6 +1348,8 @@ export interface Handoff {
   summary: string | null;
   costUsd: string | null;
   checklist: string[] | null;
+  // the model the run used; optional so an older server parses.
+  model?: string | null;
   createdAt: string;
 }
 

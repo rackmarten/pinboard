@@ -722,6 +722,9 @@ function formatDate(iso: string): string {
           <v-expansion-panels v-if="handoffs.length" variant="accordion">
             <v-expansion-panel v-for="(h, i) in handoffs" :key="h.id" :title="i === 0 ? 'Agent handoff' : `Earlier handoff, ${formatDate(h.createdAt)}`">
               <v-expansion-panel-text>
+                <div v-if="h.model || h.costUsd" class="text-caption text-medium-emphasis mb-3">
+                  <span v-if="h.model">Model {{ h.model }}</span><span v-if="h.model && h.costUsd"> · </span><span v-if="h.costUsd">${{ Number(h.costUsd).toFixed(2) }}</span>
+                </div>
                 <template v-for="[field, label] in HANDOFF_FIELDS" :key="field">
                   <div v-if="h[field]" class="mb-3">
                     <div class="text-subtitle-2">{{ label }}</div>
