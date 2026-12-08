@@ -131,14 +131,10 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
   session (`{costUsd, source: "interactive", linuxUser, sessionId}`), with the
   license resolved from its Linux user. A repeat of the same session and cost
   within a minute is stored once. Interactive spend counts toward the
-  governor's calibration and shows as its own figure in the usage view, but
-  never toward the period or session spend that gates dispatch.
+  period and session spend that gates dispatch and the governor's
+  calibration, and shows as its own figure in the usage view.
 
 ### Changed
-- Interactive spend (`POST /usage` and the OTLP receiver) now counts toward
-  the period and session spend the planner gates dispatch on, so
-  `GET /plan`'s remaining budget is what is left of the whole seat's week.
-  The governor's calibration is unchanged.
 - The "My time" tab keeps only the "waiting on a human" table and a link to
   the usage dashboard. `GET /usage/my-time` returns `{weeks, waiting,
   usageDashboardUrl}` and no longer takes `days`.
