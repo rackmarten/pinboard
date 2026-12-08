@@ -29,23 +29,19 @@ export interface UsageSummary {
 
 export type UsageSource = "handoff" | "chat" | "interactive";
 
-// Spend reported by an operator's own interactive Claude Code session (POST
-// /usage) is recorded, not gated: it feeds the governor's calibration and
-// the usage view, but never the period or session spend the planner gates
-// dispatch on. The operator's own work should not starve the agents' budget,
-// and it is not something the planner could have scheduled around anyway.
-export const UNGATED_USAGE_SOURCES: readonly UsageSource[] = ["interactive"];
-
-export function countsTowardBudgetGate(source: string): boolean {
-  return !(UNGATED_USAGE_SOURCES as readonly string[]).includes(source);
-}
+// Every usage_events source counts toward the period and session spend the
+// planner gates dispatch on, including an operator's own interactive Claude
+// Code sessions (POST /usage, OTLP): the period budget is the whole seat's
+// week, so a dollar spent by hand is a dollar the agents can no longer spend.
 
 // The governor's calibration (implied dollars per allowance percent, and the
 // cost-since-observation estimate) counts every dollar that actually drew on
-// the allowance: agent spend (the handoffs table) plus the ungated sources,
-// which only exist as usage_events rows. Chat stays out, as it always has.
+// the allowance: agent spend (the handoffs table) plus the sources that only
+// exist as usage_events rows. Chat stays out, as it always has.
+export const CALIBRATION_EVENT_SOURCES: readonly UsageSource[] = ["interactive"];
+
 export function calibrationCostUsd(handoffUsd: number, eventUsdBySource: Record<string, number>): number {
-  return handoffUsd + UNGATED_USAGE_SOURCES.reduce((sum, source) => sum + (eventUsdBySource[source] ?? 0), 0);
+  return handoffUsd + CALIBRATION_EVENT_SOURCES.reduce((sum, source) => sum + (eventUsdBySource[source] ?? 0), 0);
 }
 
 // Interactive sessions report from a Claude Code hook, and a quick /clear can

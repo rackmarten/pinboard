@@ -372,6 +372,13 @@
       "when": 1796739798295,
       "tag": "0052_handoff_model",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1796751939295,
+      "tag": "0053_session_projects",
+      "breakpoints": true
     }
   ]
 }

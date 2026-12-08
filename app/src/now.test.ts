@@ -187,7 +187,7 @@ describe("against a real database", { skip: adminUrl ? false : "PINBOARD_TEST_DA
   const link = async (payload: Record<string, unknown>) => {
     const res = await app.inject({ method: "POST", url: "/session-links", payload });
     assert.equal(res.statusCode, 200, res.body);
-    return res.json() as { linked: number };
+    return res.json() as { linked: number; projectId: number | null };
   };
 
   before(async () => {
@@ -221,10 +221,10 @@ describe("against a real database", { skip: adminUrl ? false : "PINBOARD_TEST_DA
   });
 
   test("POST /session-links upserts per (session, task), skips unknown ids and widens the seen window", async () => {
-    assert.deepEqual(await link({ sessionId: "s1", cwd: "/work/one", taskIds: [ids.story, ids.child, ids.child, 99999], at: "2026-06-10T10:00:00Z" }), { linked: 2 });
-    assert.deepEqual(await link({ sessionId: "s1", taskIds: [ids.child], at: "2026-06-09T10:00:00Z" }), { linked: 1 });
-    assert.deepEqual(await link({ sessionId: "s1", cwd: "/work/two", taskIds: [ids.child], at: "2026-06-11T10:00:00Z" }), { linked: 1 });
-    assert.deepEqual(await link({ sessionId: "s1", taskIds: [99999] }), { linked: 0 });
+    assert.deepEqual(await link({ sessionId: "s1", cwd: "/work/one", taskIds: [ids.story, ids.child, ids.child, 99999], at: "2026-06-10T10:00:00Z" }), { linked: 2, projectId: null });
+    assert.deepEqual(await link({ sessionId: "s1", taskIds: [ids.child], at: "2026-06-09T10:00:00Z" }), { linked: 1, projectId: null });
+    assert.deepEqual(await link({ sessionId: "s1", cwd: "/work/two", taskIds: [ids.child], at: "2026-06-11T10:00:00Z" }), { linked: 1, projectId: null });
+    assert.deepEqual(await link({ sessionId: "s1", taskIds: [99999] }), { linked: 0, projectId: null });
     const rows = await sql`SELECT task_id, cwd, first_seen_at, last_seen_at FROM session_links WHERE session_id = 's1' ORDER BY task_id`;
     assert.equal(rows.length, 2);
     const child = rows.find((r) => r.task_id === ids.child)!;
