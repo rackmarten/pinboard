@@ -8,6 +8,15 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
 ## [Unreleased]
 
 ### Added
+- `POST /session-links` takes a `cwd` without `taskIds` (a session-start
+  hook) and attributes the session to a project: a path segment equal,
+  case-insensitively, to a project's slug or the repo name of its
+  `localPath`, the deepest match winning, Windows paths included. The
+  session's interactive spend can then be summed per project per day. The
+  response adds `projectId`.
+- Planner settings `interactiveSharePercent` (default 40) and `burstPercent`
+  (default 10) in `GET`/`PUT /settings/planner`, for the coming daily
+  budget pacing. Stored only, nothing reads them yet.
 - Usage tracking through server-kit and ui-kit, sent to a central usage
   ingest at `USAGE_ENDPOINT` (off while unset): one event per API call
   (route pattern, method, status, duration), the PWA's views, active time
@@ -126,6 +135,10 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
   never toward the period or session spend that gates dispatch.
 
 ### Changed
+- Interactive spend (`POST /usage` and the OTLP receiver) now counts toward
+  the period and session spend the planner gates dispatch on, so
+  `GET /plan`'s remaining budget is what is left of the whole seat's week.
+  The governor's calibration is unchanged.
 - The "My time" tab keeps only the "waiting on a human" table and a link to
   the usage dashboard. `GET /usage/my-time` returns `{weeks, waiting,
   usageDashboardUrl}` and no longer takes `days`.

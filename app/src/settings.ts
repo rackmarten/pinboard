@@ -58,9 +58,17 @@ export interface PlannerSettings {
   // Scale a task's estimate by its effort (cost-model.ts). On by default; an
   // operator switch rather than a deploy if effort stops predicting cost.
   useEffortScaling: boolean;
+  // Share of each day's budget kept for the operator's own interactive
+  // sessions, in percent; agents get the rest.
+  interactiveSharePercent: number;
+  // How far ahead of an even pace agents may spend during the day, in
+  // percent of the day budget.
+  burstPercent: number;
 }
 
 export const DEFAULT_USE_EFFORT_SCALING = true;
+export const DEFAULT_INTERACTIVE_SHARE_PERCENT = 40;
+export const DEFAULT_BURST_PERCENT = 10;
 
 export function resolveUseEffortScaling(stored: boolean | null | undefined): boolean {
   return stored ?? DEFAULT_USE_EFFORT_SCALING;
@@ -77,6 +85,12 @@ export function validatePositiveNumber(value: unknown, field: string): number {
   return n;
 }
 
+export function validatePercentSetting(value: unknown, field: string): number {
+  const n = Number(value);
+  if (typeof value !== "number" || !Number.isInteger(n) || n < 0 || n > 100) throw new Error(`${field} must be an integer 0-100`);
+  return n;
+}
+
 export function validatePositiveInteger(value: unknown, field: string): number {
   const n = Number(value);
   if (!Number.isInteger(n) || n <= 0) throw new Error(`${field} must be a positive integer`);
@@ -90,6 +104,8 @@ export async function getPlannerSettings(): Promise<PlannerSettings> {
     defaultTaskCostUsd: row?.defaultTaskCostUsd ? Number(row.defaultTaskCostUsd) : config.governor.defaultTaskCostUsd,
     concurrencyGlobal: row?.concurrencyGlobal ?? config.governor.concurrency.global,
     useEffortScaling: resolveUseEffortScaling(row?.useEffortScaling),
+    interactiveSharePercent: row?.interactiveSharePercent ?? DEFAULT_INTERACTIVE_SHARE_PERCENT,
+    burstPercent: row?.burstPercent ?? DEFAULT_BURST_PERCENT,
   };
 }
 
@@ -102,6 +118,8 @@ export async function updatePlannerSettings(patch: Partial<PlannerSettings>): Pr
     ...(patch.defaultTaskCostUsd !== undefined ? { defaultTaskCostUsd: String(patch.defaultTaskCostUsd) } : {}),
     ...(patch.concurrencyGlobal !== undefined ? { concurrencyGlobal: patch.concurrencyGlobal } : {}),
     ...(patch.useEffortScaling !== undefined ? { useEffortScaling: patch.useEffortScaling } : {}),
+    ...(patch.interactiveSharePercent !== undefined ? { interactiveSharePercent: patch.interactiveSharePercent } : {}),
+    ...(patch.burstPercent !== undefined ? { burstPercent: patch.burstPercent } : {}),
     updatedAt: new Date(),
   };
   await db

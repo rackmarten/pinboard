@@ -758,6 +758,12 @@ export const appSettings = pgTable("app_settings", {
   defaultTaskCostUsd: text("default_task_cost_usd"),
   concurrencyGlobal: integer("concurrency_global"),
   useEffortScaling: boolean("use_effort_scaling"),
+  // interactiveSharePercent: the share of each day's budget kept for the
+  // operator's own interactive sessions; burstPercent: how far ahead of an
+  // even pace agents may spend, as a share of the day budget. Null means
+  // never set (settings.ts's defaults apply).
+  interactiveSharePercent: integer("interactive_share_percent"),
+  burstPercent: integer("burst_percent"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -896,4 +902,20 @@ export const sessionLinks = pgTable(
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [primaryKey({ columns: [table.sessionId, table.taskId] }), index("session_links_task_id_idx").on(table.taskId)],
+);
+
+// Which project an interactive Claude Code session worked in, resolved from
+// the cwd it reports (POST /session-links, see session-projects.ts). One row
+// per session; projectId is null when the cwd matched no project. Joined to
+// usage_events.session_id, it sums a project's interactive spend per day.
+export const sessionProjects = pgTable(
+  "session_projects",
+  {
+    sessionId: text("session_id").primaryKey(),
+    cwd: text("cwd").notNull(),
+    projectId: integer("project_id").references(() => projects.id),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("session_projects_project_id_idx").on(table.projectId)],
 );

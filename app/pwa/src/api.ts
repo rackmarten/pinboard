@@ -646,7 +646,7 @@ export interface UsageSummary {
   monthUsd: number;
   daily: DailyCost[];
   // The figures above are agent spend; this is the operator's own
-  // interactive sessions over the same ranges, never part of the budget gate.
+  // interactive sessions over the same ranges, shown apart from agent spend.
   interactive: { todayUsd: number; sinceResetUsd: number; monthUsd: number };
 }
 

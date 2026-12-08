@@ -31,7 +31,7 @@ import { getDefaultLicenseId, getLicense, getLicenseSettings } from "./licenses.
 import { getPlannerSettings, type PlannerSettings } from "./settings.js";
 import { ROOT_LABEL } from "./root-grants.js";
 import { blockedTaskIds } from "./dependencies.js";
-import { countsTowardBudgetGate, UNGATED_USAGE_SOURCES, type UsageSource } from "./usage.js";
+import type { UsageSource } from "./usage.js";
 import { describeRecurrence, dbRecurrenceStore, ensureRecurringPeriod } from "./recurrence.js";
 import {
   SESSION_WINDOW_MS,
@@ -605,17 +605,16 @@ async function sumUsageBetween(start: Date, end: Date, licenseId: number): Promi
     from usage_events
     where occurred_at >= ${start.toISOString()} and occurred_at <= ${end.toISOString()}
       and license_id = ${licenseId}
-      and source <> all(${UNGATED_USAGE_SOURCES as string[]})
   `;
   return Number(row?.total ?? 0);
 }
 
 async function recentCostEvents(since: Date, licenseId: number): Promise<CostEvent[]> {
   const rows = await db
-    .select({ occurredAt: usageEvents.occurredAt, costUsd: usageEvents.costUsd, source: usageEvents.source })
+    .select({ occurredAt: usageEvents.occurredAt, costUsd: usageEvents.costUsd })
     .from(usageEvents)
     .where(and(gte(usageEvents.occurredAt, since), eq(usageEvents.licenseId, licenseId)));
-  return rows.filter((r) => countsTowardBudgetGate(r.source)).map((r) => ({ occurredAt: r.occurredAt as unknown as Date, costUsd: Number(r.costUsd) }));
+  return rows.map((r) => ({ occurredAt: r.occurredAt as unknown as Date, costUsd: Number(r.costUsd) }));
 }
 
 // the most recent session-limit report for this license whose

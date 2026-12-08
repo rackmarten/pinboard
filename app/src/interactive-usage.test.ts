@@ -5,7 +5,6 @@ import { sql } from "./db/client.js";
 import { registerRoutes } from "./routes.js";
 import {
   calibrationCostUsd,
-  countsTowardBudgetGate,
   INTERACTIVE_DEDUPE_MS,
   InteractiveDedupe,
   licenseIdForLinuxUser,
@@ -63,12 +62,6 @@ test("InteractiveDedupe lets a retry through after a failed insert", () => {
   assert.equal(d.check("s1", 0.5, 0).duplicate, false);
   d.forget("s1", 0.5);
   assert.equal(d.check("s1", 0.5, 1).duplicate, false);
-});
-
-test("interactive spend is excluded from the budget gate, agent and chat spend are not", () => {
-  assert.equal(countsTowardBudgetGate("interactive"), false);
-  assert.equal(countsTowardBudgetGate("handoff"), true);
-  assert.equal(countsTowardBudgetGate("chat"), true);
 });
 
 test("calibration cost includes interactive spend on top of agent spend", () => {
