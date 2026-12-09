@@ -258,21 +258,27 @@ export function packPlan(input: PackInput): PackResult {
     const slotTasks: PlannedTask[] = result.length === 0 ? [...running] : [];
     let plannedUsd = 0;
     let runsPlaced = slotTasks.length;
+    let slotFull = false;
 
     for (const task of ranked) {
       if (placed.has(task.id)) continue;
+      if (slotFull && !task.budgetApproved) continue;
       if (runsPlaced >= capacity) {
         hitTime = true;
         break;
       }
       const { costUsd, basis } = estimate(task);
-      if (plannedUsd + costUsd > capUsd) {
+      // A budget-approved task runs past the budget (startableNow), so the
+      // forecast places it whatever the slot has left.
+      if (plannedUsd + costUsd > capUsd && !task.budgetApproved) {
         // Don't skip ahead to a cheaper task: rank order is the operator's
         // stated override lever (bump a priority to pull work forward), and
         // letting a cheap low-priority task jump a queue-head that merely
-        // doesn't fit this slot would quietly defeat that.
+        // doesn't fit this slot would quietly defeat that. Only a
+        // budget-approved task, which no budget holds back, still goes in.
         if (capUsd < remainingBudgetUsd) hitBudget = true;
-        break;
+        slotFull = true;
+        continue;
       }
       plannedUsd += costUsd;
       runsPlaced += 1;
@@ -315,6 +321,188 @@ export function packPlan(input: PackInput): PackResult {
   return { slots: result, deferred, binding };
 }
 
+// --- the day budget ----------------------------------------------------------
+//
+// The period budget is spread over its days, rolling: each local day gets
+// what was left of the period when it began, in proportion to its share of
+// the time the period still has left. A full day mid-period gets remaining /
+// days left; a short day (the period starting or ending mid-day) gets its
+// fraction, and the period's last day gets all of what remains. Unspent
+// budget carries forward because tomorrow divides whatever is left.
+//
+// Derived rather than stored: the inputs are the period and the spend before
+// the day began, neither of which moves during the day, so the figure is
+// fixed for the day without a table to keep in step (an edit to the period
+// itself does change it, which is the point of editing it).
+//
+// Of each day, interactiveSharePercent is kept for the operator's own
+// sessions; agents get the rest, released evenly over the day plus a burst
+// so the first task of the morning doesn't wait for the clock.
+
+const DAY_MS = 86_400_000;
+
+// The UTC instant of local midnight starting the given calendar date in
+// `timeZone`. Two passes of the zone's offset: the first uses the offset of
+// the evening before, the second corrects it when the offset changed during
+// the night. In a zone whose clocks spring forward at midnight there is no
+// local midnight; the second pass then lands on the day before, and the
+// first pass's instant (the moment of the change) is when the day begins.
+function zonedMidnight(year: number, month: number, day: number, timeZone: string): Date {
+  const wall = Date.UTC(year, month - 1, day);
+  const first = wall - zoneOffsetMs(new Date(wall), timeZone);
+  const second = wall - zoneOffsetMs(new Date(first), timeZone);
+  return new Date(zonedParts(new Date(second), timeZone).day === day ? second : first);
+}
+
+function zoneOffsetMs(at: Date, timeZone: string): number {
+  const p = zonedParts(at, timeZone);
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(at.getTime() / 1000) * 1000;
+}
+
+function zonedParts(at: Date, timeZone: string) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+    hourCycle: "h23",
+  }).formatToParts(at);
+  const get = (type: string) => Number(parts.find((x) => x.type === type)?.value);
+  return { year: get("year"), month: get("month"), day: get("day"), hour: get("hour"), minute: get("minute"), second: get("second") };
+}
+
+// The local calendar day containing `now`: [midnight, next midnight).
+export function localDayBounds(now: Date, timeZone: string): { startsAt: Date; endsAt: Date } {
+  const { year, month, day } = zonedParts(now, timeZone);
+  const next = new Date(Date.UTC(year, month - 1, day + 1));
+  return {
+    startsAt: zonedMidnight(year, month, day, timeZone),
+    endsAt: zonedMidnight(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate(), timeZone),
+  };
+}
+
+// Today's budgeting window: the local day clipped to the period. Spend before
+// `startsAt` (within the period) is what decides today's budget.
+export function dayWindow(day: { startsAt: Date; endsAt: Date }, period: { startsAt: Date; endsAt: Date }): { startsAt: Date; endsAt: Date } {
+  return {
+    startsAt: new Date(Math.max(day.startsAt.getTime(), period.startsAt.getTime())),
+    endsAt: new Date(Math.min(day.endsAt.getTime(), period.endsAt.getTime())),
+  };
+}
+
+export interface DayPace {
+  // Today's window (see dayWindow).
+  startsAt: Date;
+  endsAt: Date;
+  dayBudgetUsd: number;
+  agentShareUsd: number;
+  burstUsd: number;
+  agentAllowanceNowUsd: number;
+  agentSpentUsd: number;
+  interactiveReserveUsd: number;
+  interactiveSpentUsd: number;
+}
+
+export function computeDayPace(input: {
+  now: Date;
+  window: { startsAt: Date; endsAt: Date };
+  periodEndsAt: Date;
+  periodBudgetUsd: number;
+  // Period spend before window.startsAt.
+  spentBeforeDayUsd: number;
+  // Today's spend, since window.startsAt.
+  agentSpentUsd: number;
+  interactiveSpentUsd: number;
+  interactiveSharePercent: number;
+  burstPercent: number;
+}): DayPace {
+  const { now, window, periodEndsAt, periodBudgetUsd, spentBeforeDayUsd, agentSpentUsd, interactiveSpentUsd } = input;
+  const start = window.startsAt.getTime();
+  const dayMs = Math.max(0, window.endsAt.getTime() - start);
+  const periodLeftMs = periodEndsAt.getTime() - start;
+  const remainingAtStart = Math.max(0, periodBudgetUsd - spentBeforeDayUsd);
+  const dayBudgetUsd = periodLeftMs > 0 ? remainingAtStart * Math.min(1, dayMs / periodLeftMs) : 0;
+  const agentShareUsd = dayBudgetUsd * (1 - input.interactiveSharePercent / 100);
+  const burstUsd = dayBudgetUsd * (input.burstPercent / 100);
+  const pace: DayPace = {
+    startsAt: window.startsAt,
+    endsAt: window.endsAt,
+    dayBudgetUsd,
+    agentShareUsd,
+    burstUsd,
+    agentAllowanceNowUsd: 0,
+    agentSpentUsd,
+    interactiveReserveUsd: dayBudgetUsd - agentShareUsd,
+    interactiveSpentUsd,
+  };
+  pace.agentAllowanceNowUsd = agentAllowanceAt(pace, now);
+  return pace;
+}
+
+// What agents may have spent by `at`: their share released evenly over the
+// day, plus the burst, never more than the share itself.
+export function agentAllowanceAt(pace: Pick<DayPace, "startsAt" | "endsAt" | "agentShareUsd" | "burstUsd">, at: Date): number {
+  const dayMs = pace.endsAt.getTime() - pace.startsAt.getTime();
+  const elapsed = dayMs > 0 ? Math.min(1, Math.max(0, (at.getTime() - pace.startsAt.getTime()) / dayMs)) : 1;
+  return Math.min(pace.agentShareUsd, pace.agentShareUsd * elapsed + pace.burstUsd);
+}
+
+// Whether today's budget lets an agent run costing `costUsd` start now, and
+// if not, why and until when. Null means go ahead. `costUsd` is the cheapest
+// candidate's estimate, so the wait is for the first moment anything fits.
+export function dayPaceRefusal(pace: DayPace, costUsd: number, now: Date): { reason: string; waitUntil: string } | null {
+  const totalSpent = pace.agentSpentUsd + pace.interactiveSpentUsd;
+  const tomorrow = pace.endsAt.toISOString();
+  if (totalSpent >= pace.dayBudgetUsd) {
+    return {
+      reason: `today's budget is spent ($${totalSpent.toFixed(2)} of $${pace.dayBudgetUsd.toFixed(2)}, agents and interactive) - waiting until tomorrow`,
+      waitUntil: tomorrow,
+    };
+  }
+  const allowanceLeft = pace.agentAllowanceNowUsd - pace.agentSpentUsd;
+  if (pace.agentSpentUsd < pace.agentAllowanceNowUsd && costUsd <= Math.min(allowanceLeft, pace.dayBudgetUsd - totalSpent)) return null;
+  if (costUsd > pace.dayBudgetUsd - totalSpent) {
+    return {
+      reason: `today's budget has $${(pace.dayBudgetUsd - totalSpent).toFixed(2)} left, less than the next task's ~$${costUsd.toFixed(2)} - waiting until tomorrow`,
+      waitUntil: tomorrow,
+    };
+  }
+  if (costUsd > pace.agentShareUsd) {
+    // Only a day with more budget fits it: one that inherits today's
+    // underspend, or the period's last day, which gets all that is left.
+    return {
+      reason: `the next task (~$${costUsd.toFixed(2)}) is bigger than the agents' whole share today ($${pace.agentShareUsd.toFixed(2)}) - waiting for a day with more budget`,
+      waitUntil: tomorrow,
+    };
+  }
+  const target = pace.agentSpentUsd + costUsd;
+  if (target > pace.agentShareUsd) {
+    return {
+      reason: `agents have used $${pace.agentSpentUsd.toFixed(2)} of today's $${pace.agentShareUsd.toFixed(2)} share - waiting until tomorrow`,
+      waitUntil: tomorrow,
+    };
+  }
+  // Solve agentAllowanceAt(t) = target for t.
+  const dayMs = pace.endsAt.getTime() - pace.startsAt.getTime();
+  const fraction = Math.max(0, (target - pace.burstUsd) / pace.agentShareUsd);
+  const at = new Date(Math.max(now.getTime(), Math.ceil(pace.startsAt.getTime() + fraction * dayMs)));
+  return {
+    reason: `agent pace: $${pace.agentSpentUsd.toFixed(2)} of $${pace.agentAllowanceNowUsd.toFixed(2)} allowed so far today - waiting until the next ~$${costUsd.toFixed(2)} task fits`,
+    waitUntil: at.toISOString(),
+  };
+}
+
+// What agents may still start against today: the allowance not yet used,
+// and never more than is left of the whole day budget.
+function todayHeadroomUsd(today: DayPace | null): number {
+  if (!today) return Number.POSITIVE_INFINITY;
+  const total = today.agentSpentUsd + today.interactiveSpentUsd;
+  return Math.max(0, Math.min(today.agentAllowanceNowUsd - today.agentSpentUsd, today.dayBudgetUsd - total));
+}
+
 export interface StartableResult {
   tasks: PlannedTask[];
   // Set when the right move is to wait rather than to start anything: the
@@ -328,7 +516,8 @@ export interface StartableResult {
 // the plan is a forecast, but this is the answer foreman acts on.
 //
 // Applies, in order: the period budget, the open session window's remaining
-// $, and the concurrency limits (global and this seat's own).
+// $, today's budget and agent pace, and the concurrency limits (global and
+// this seat's own).
 export function startableNow(input: {
   ranked: readonly RunnableTask[];
   running: readonly { taskId: number }[];
@@ -353,13 +542,17 @@ export function startableNow(input: {
   seatConcurrency?: number;
   seatRunning?: number;
   // the operator's explicit "run it anyway". Skips the *budget*
-  // gates (period and session window) only. Concurrency is never
+  // gates (period, session window and today's budget and pace) only. Concurrency is never
   // bypassable: it stops the system running more paid agents at once than
   // the operator allowed, whereas overspending is a decision the operator is
   // entitled to make. A task with budgetApproved gets the same treatment on
   // its own, except past a 5h limit Claude itself reported: that one is
   // real, and a run would only fail against it.
   override?: boolean;
+  // Today's budget and agent pace (computeDayPace); omitted or null, no day
+  // gate applies (no period, or a caller that predates it).
+  today?: DayPace | null;
+  now?: Date;
 }): StartableResult {
   const {
     ranked,
@@ -374,6 +567,8 @@ export function startableNow(input: {
     seatConcurrency = concurrency,
     seatRunning = 0,
     override = false,
+    today = null,
+    now = new Date(),
   } = input;
 
   // When a budget gate refuses, budget-approved tasks still go ahead; the
@@ -410,6 +605,16 @@ export function startableNow(input: {
     const refused = budgetRefusal(refusal);
     if (refused) return refused;
   }
+  // Same footing as the session window: a day gate's wait is the fact that
+  // matters even when the seat is also full.
+  if (today && !override && candidates.length > 0) {
+    const cheapest = Math.min(...candidates.map((t) => estimate(t).costUsd));
+    const refusal = dayPaceRefusal(today, cheapest, now);
+    if (refusal) {
+      const refused = budgetRefusal({ tasks: [], ...refusal });
+      if (refused) return refused;
+    }
+  }
   const globalFree = concurrency - running.length;
   const seatFree = seatConcurrency - seatRunning;
   const slotsFree = Math.min(globalFree, seatFree);
@@ -431,7 +636,7 @@ export function startableNow(input: {
   const taken: PlannedTask[] = [];
   // With an override there is no budget ceiling to pack against - the
   // operator has said to run it regardless of what it costs.
-  let budget = override ? Number.POSITIVE_INFINITY : Math.min(sessionRemainingUsd, periodRemainingUsd);
+  let budget = override ? Number.POSITIVE_INFINITY : Math.min(sessionRemainingUsd, periodRemainingUsd, todayHeadroomUsd(today));
 
   // Why each candidate was passed over, so the refusal can name the actual
   // obstacle. These strings are the main diagnostic surface for a system that
@@ -474,6 +679,45 @@ export function startableNow(input: {
     return { tasks: [], waitUntil: null, reason };
   }
   return { tasks: taken, waitUntil: null, reason: null };
+}
+
+// Why each queued, agent-eligible task isn't starting right now, for the Plan
+// screen. Each one is put to the gate on its own: what refuses it alone is
+// its own obstacle; one the gate would take alone is merely behind
+// higher-ranked work for the free slots or budget.
+export function waitingReasons(input: {
+  queued: readonly RunnableTask[];
+  blocked: ReadonlySet<number>;
+  startable: StartableResult;
+  estimate: (task: RunnableTask) => { costUsd: number; basis: EstimateBasis };
+  gate: (task: RunnableTask) => StartableResult;
+}): WaitingTask[] {
+  const starting = new Set(input.startable.tasks.map((t) => t.taskId));
+  const waiting: WaitingTask[] = [];
+  for (const task of input.queued) {
+    if (starting.has(task.id)) continue;
+    let reason: string;
+    let waitUntil: string | null = null;
+    if (input.blocked.has(task.id)) reason = "waiting on an unfinished dependency";
+    else {
+      const alone = input.gate(task);
+      if (alone.tasks.length) reason = "behind higher-ranked work";
+      else {
+        reason = alone.reason ?? "nothing startable right now";
+        waitUntil = alone.waitUntil;
+      }
+    }
+    waiting.push({
+      taskId: task.id,
+      title: task.title,
+      projectId: task.projectId,
+      priority: task.priority,
+      estimatedCostUsd: input.estimate(task).costUsd,
+      reason,
+      waitUntil,
+    });
+  }
+  return waiting;
 }
 
 // ---------------------------------------------------------------------------
@@ -633,6 +877,23 @@ async function sumUsageBetween(start: Date, end: Date, licenseId: number): Promi
   return Number(row?.total ?? 0);
 }
 
+// The spend that decides today's budget and pace, in one pass: the period's
+// spend before today's window began, and today's split into agent runs
+// (handoffs) and the operator's own sessions (interactive, and chat threads,
+// which are the operator talking to Claude through pinboard).
+async function dayUsage(periodStart: Date, window: { startsAt: Date }, now: Date, licenseId: number) {
+  const [row] = await sql<{ before: string | null; agent: string | null; interactive: string | null }[]>`
+    select
+      coalesce(sum(cost_usd::numeric) filter (where occurred_at < ${window.startsAt.toISOString()}), 0) as before,
+      coalesce(sum(cost_usd::numeric) filter (where occurred_at >= ${window.startsAt.toISOString()} and source = 'handoff'), 0) as agent,
+      coalesce(sum(cost_usd::numeric) filter (where occurred_at >= ${window.startsAt.toISOString()} and source <> 'handoff'), 0) as interactive
+    from usage_events
+    where occurred_at >= ${periodStart.toISOString()} and occurred_at <= ${now.toISOString()}
+      and license_id = ${licenseId}
+  `;
+  return { spentBeforeDayUsd: Number(row?.before ?? 0), agentSpentUsd: Number(row?.agent ?? 0), interactiveSpentUsd: Number(row?.interactive ?? 0) };
+}
+
 async function recentCostEvents(since: Date, licenseId: number): Promise<CostEvent[]> {
   const rows = await db
     .select({ occurredAt: usageEvents.occurredAt, costUsd: usageEvents.costUsd })
@@ -712,6 +973,33 @@ export interface PlanResult {
   // how much of it this license is already using.
   concurrency: { global: number; seat: number; seatRunning: number };
   startable: StartableResult;
+  // Today's budget and agent pace (computeDayPace); null without a period.
+  today: {
+    startsAt: string;
+    endsAt: string;
+    timeZone: string;
+    dayBudgetUsd: number;
+    agentShareUsd: number;
+    agentAllowanceNowUsd: number;
+    agentSpentUsd: number;
+    interactiveReserveUsd: number;
+    interactiveSpentUsd: number;
+    // When agents may next start as far as today's budget goes; null when
+    // it isn't what holds them back.
+    nextFreeAt: string | null;
+  } | null;
+  // Every queued task that is not starting right now, with why.
+  waiting: WaitingTask[];
+}
+
+export interface WaitingTask {
+  taskId: number;
+  title: string;
+  projectId: number;
+  priority: number;
+  estimatedCostUsd: number;
+  reason: string;
+  waitUntil: string | null;
 }
 
 async function loadPlannerInputs(licenseId: number, now: Date) {
@@ -730,9 +1018,11 @@ async function loadPlannerInputs(licenseId: number, now: Date) {
 
   const periodStart = period ? new Date(period.startsAt) : now;
   const periodEnd = period ? new Date(period.endsAt) : now;
+  const window = dayWindow(localDayBounds(now, config.governor.dayTimeZone), { startsAt: periodStart, endsAt: periodEnd });
 
-  const [spentUsd, events, reportedResetAt, blocked, queuedRows, executingActors, historyRows, approvedRows] = await Promise.all([
+  const [spentUsd, dayUsed, events, reportedResetAt, blocked, queuedRows, executingActors, historyRows, approvedRows] = await Promise.all([
     period ? sumUsageBetween(periodStart, now, licenseId) : Promise.resolve(0),
+    period ? dayUsage(periodStart, window, now, licenseId) : Promise.resolve(null),
     recentCostEvents(sessionSince, licenseId),
     liveSessionLimitReset(licenseId, now, sessionResetAt),
     blockedTaskIds(),
@@ -813,11 +1103,24 @@ async function loadPlannerInputs(licenseId: number, now: Date) {
     executingActors.map((r) => [r.id, r.actor_name ? (licenseByAgentName.get(r.actor_name) ?? null) : null]),
   );
 
+  const today = period && dayUsed
+    ? computeDayPace({
+        now,
+        window,
+        periodEndsAt: periodEnd,
+        periodBudgetUsd: period.budgetUsd,
+        ...dayUsed,
+        interactiveSharePercent: settings.interactiveSharePercent,
+        burstPercent: settings.burstPercent,
+      })
+    : null;
+
   return {
     settings,
     licenseSettings,
     license,
     period,
+    today,
     periodStart,
     periodEnd,
     spentUsd,
@@ -841,7 +1144,7 @@ export async function getPlan(licenseId: number, now = new Date(), override = fa
   const inputs = await loadPlannerInputs(licenseId, now);
   // Read after loadPlannerInputs, so a rollover it just did is the anchor.
   const latestPeriodEnd = await latestBudgetPeriodEnd(licenseId);
-  const { settings, licenseSettings, license, period, periodEnd, spentUsd, events, reportedResetAt, blocked, humanHeldIds, executingLicenseIds, queued, executing, history } = inputs;
+  const { settings, licenseSettings, license, period, today, periodEnd, spentUsd, events, reportedResetAt, blocked, humanHeldIds, executingLicenseIds, queued, executing, history } = inputs;
   // Agent-held runs only - see loadPlannerInputs on why a human-held task is
   // kept out of the concurrency count but still blocks its repo.
   const agentExecuting = executing.filter((t) => !humanHeldIds.has(t.id));
@@ -923,8 +1226,7 @@ export async function getPlan(licenseId: number, now = new Date(), override = fa
     blockedTaskCount: blockedCount,
   };
 
-  const startable = startableNow({
-    ranked,
+  const gateInput = {
     running: agentExecuting.map((t) => ({ taskId: t.id })),
     estimate,
     sessionRemainingUsd: sessionState.remainingUsd,
@@ -936,6 +1238,16 @@ export async function getPlan(licenseId: number, now = new Date(), override = fa
     seatConcurrency,
     seatRunning,
     override,
+    today,
+    now,
+  };
+  const startable = startableNow({ ...gateInput, ranked });
+  const waiting = waitingReasons({
+    queued: rankRunnableTasks(queued, new Set()),
+    blocked,
+    startable,
+    estimate,
+    gate: (task) => startableNow({ ...gateInput, ranked: [task] }),
   });
 
   return {
@@ -978,6 +1290,19 @@ export async function getPlan(licenseId: number, now = new Date(), override = fa
     settings: effectiveSettings,
     concurrency: { global: settings.concurrencyGlobal, seat: seatConcurrency, seatRunning },
     startable,
+    today: today && {
+      startsAt: today.startsAt.toISOString(),
+      endsAt: today.endsAt.toISOString(),
+      timeZone: config.governor.dayTimeZone,
+      dayBudgetUsd: today.dayBudgetUsd,
+      agentShareUsd: today.agentShareUsd,
+      agentAllowanceNowUsd: today.agentAllowanceNowUsd,
+      agentSpentUsd: today.agentSpentUsd,
+      interactiveReserveUsd: today.interactiveReserveUsd,
+      interactiveSpentUsd: today.interactiveSpentUsd,
+      nextFreeAt: dayPaceRefusal(today, ranked.length ? Math.min(...ranked.map((t) => estimate(t).costUsd)) : 0, now)?.waitUntil ?? null,
+    },
+    waiting,
   };
 }
 
@@ -1034,7 +1359,7 @@ export interface PlanGateResult {
 
 export async function getPlanGate(taskId: number, licenseId: number, now = new Date(), override = false): Promise<PlanGateResult> {
   const inputs = await loadPlannerInputs(licenseId, now);
-  const { settings, licenseSettings, period, spentUsd, events, reportedResetAt, blocked, humanHeldIds, executingLicenseIds, queued, executing, history } = inputs;
+  const { settings, licenseSettings, period, today, spentUsd, events, reportedResetAt, blocked, humanHeldIds, executingLicenseIds, queued, executing, history } = inputs;
 
   const model = buildCostModel(history, { defaultTaskCostUsd: settings.defaultTaskCostUsd, useEffortScaling: settings.useEffortScaling });
 
@@ -1096,6 +1421,8 @@ export async function getPlanGate(taskId: number, licenseId: number, now = new D
     seatConcurrency: licenseSettings.concurrencyLimit,
     seatRunning,
     override,
+    today,
+    now,
   });
 
   return {

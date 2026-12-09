@@ -12,7 +12,8 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
   the period is spent or unset, or the session window's $ is used up, the
   dispatcher still starts `budget-approved` tasks (and nothing else), and
   their estimate isn't held against what is left. A 5h limit Claude itself
-  reported still stops them. Set it with `work task label <id> add
+  reported still stops them, and the plan's forecast places them in the
+  first window that has the time. Set it with `work task label <id> add
   budget-approved` when something has to be finished.
 - `POST /session-links` takes a `cwd` without `taskIds` (a session-start
   hook) and attributes the session to a project: a path segment equal,
@@ -20,9 +21,23 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
   `localPath`, the deepest match winning, Windows paths included. The
   session's interactive spend can then be summed per project per day. The
   response adds `projectId`.
+- A daily budget with an interactive reserve and even agent pacing. Each
+  local day gets the period's remaining budget divided by the days left
+  (unspent budget carries forward); `interactiveSharePercent` of it is kept
+  for interactive sessions and agents get the rest, released evenly over the
+  day plus a `burstPercent` head start. Dispatch waits while agents are at
+  today's allowance (with a `waitUntil` for when it covers the next task)
+  and until midnight once today's total is spent. `budget-approved` tasks
+  skip both. The day starts at midnight in `PUSH_TIME_ZONE`, else the
+  server's zone.
+- `GET /plan` returns `today` (day budget, agent share, allowance so far,
+  agent and interactive spend, interactive reserve, `nextFreeAt`) and
+  `waiting`, the reason each queued task isn't starting now.
+- The Plan screen has a Today card with those figures, lists every waiting
+  task with its reason, and edits the interactive share and burst next to
+  the other planner settings.
 - Planner settings `interactiveSharePercent` (default 40) and `burstPercent`
-  (default 10) in `GET`/`PUT /settings/planner`, for the coming daily
-  budget pacing. Stored only, nothing reads them yet.
+  (default 10) in `GET`/`PUT /settings/planner`.
 - Usage tracking through server-kit and ui-kit, sent to a central usage
   ingest at `USAGE_ENDPOINT` (off while unset): one event per API call
   (route pattern, method, status, duration), the PWA's views, active time

@@ -27,6 +27,7 @@ import {
   type PlannedTask,
   type Project,
 } from "../api.js";
+import TodayCard from "../components/TodayCard.vue";
 import { usePolling } from "../composables/usePolling.js";
 
 // one plan per seat. Each license has its own budget period and its
@@ -55,6 +56,8 @@ const formEndsAt = ref("");
 const formSessionBudgetUsd = ref<number | string | null>(null);
 const formConcurrency = ref<number | string | null>(null);
 const formDefaultTaskCostUsd = ref<number | string | null>(null);
+const formInteractiveSharePercent = ref<number | string | null>(null);
+const formBurstPercent = ref<number | string | null>(null);
 // this seat's own overrides of the two global defaults above.
 // null/blank means "inherit the global default", which is what the field's
 // hint spells out rather than leaving the operator to guess what empty does.
@@ -238,6 +241,8 @@ async function openSettings(): Promise<void> {
   globalSettings.value = await getPlannerSettings().catch(() => null);
   formSessionBudgetUsd.value = globalSettings.value?.sessionBudgetUsd ?? p.settings.sessionBudgetUsd;
   formConcurrency.value = globalSettings.value?.concurrencyGlobal ?? p.concurrency.global;
+  formInteractiveSharePercent.value = globalSettings.value?.interactiveSharePercent ?? p.settings.interactiveSharePercent;
+  formBurstPercent.value = globalSettings.value?.burstPercent ?? p.settings.burstPercent;
   saveError.value = null;
   settingsOpen.value = true;
 }
@@ -310,6 +315,10 @@ async function saveSettings(): Promise<void> {
     if (globalSession !== null) patch.sessionBudgetUsd = globalSession;
     if (globalConcurrency !== null) patch.concurrencyGlobal = globalConcurrency;
     if (defaultTaskCost !== null) patch.defaultTaskCostUsd = defaultTaskCost;
+    const interactiveShare = blankToNull(formInteractiveSharePercent.value);
+    const burst = blankToNull(formBurstPercent.value);
+    if (interactiveShare !== null) patch.interactiveSharePercent = interactiveShare;
+    if (burst !== null) patch.burstPercent = burst;
     if (Object.keys(patch).length) await updatePlannerSettings(patch);
 
     // a blank seat field clears the override (back to the global
@@ -339,7 +348,19 @@ async function saveSettings(): Promise<void> {
   }
 }
 
-const taskHref = (task: PlannedTask): string => `/tasks/${task.taskId}`;
+const taskHref = (task: { taskId: number }): string => `/tasks/${task.taskId}`;
+
+// Only the session window can be reset from here; a day-budget wait just
+// names its reason and time.
+const sessionWait = computed(() => {
+  const s = plan.value?.startable;
+  return !!s?.waitUntil && (plan.value?.sessionWindow.exhausted || !!s.reason?.startsWith("Claude"));
+});
+
+function waitText(reason: string | null, waitUntil: string): string {
+  const until = new Date(waitUntil).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+  return `${reason ? reason[0].toUpperCase() + reason.slice(1) : "Waiting"} (until ${until}).`;
+}
 </script>
 
 <template>
@@ -451,6 +472,8 @@ const taskHref = (task: PlannedTask): string => `/tasks/${task.taskId}`;
         </v-card-text>
       </v-card>
 
+      <TodayCard v-if="plan.today" :today="plan.today" />
+
       <!-- The load signal: the thing that tells the operator to go file more
            tasks, which is the common case here rather than the exception. -->
       <v-card :color="LOAD_COLOR[plan.load.verdict]" variant="tonal" class="mb-4">
@@ -489,9 +512,9 @@ const taskHref = (task: PlannedTask): string => `/tasks/${task.taskId}`;
         type="warning"
         variant="tonal"
         class="mb-4"
-        :text="`${plan.startable.reason?.startsWith('Claude') ? 'Claude reported the session limit' : 'Session window budget is spent'} - waiting until ${new Date(plan.startable.waitUntil).toLocaleTimeString()} for it to reset.`"
+        :text="waitText(plan.startable.reason, plan.startable.waitUntil)"
       >
-        <template #append>
+        <template v-if="sessionWait" #append>
           <v-btn size="small" variant="tonal" :loading="resetting" @click="resetWindow">Reset window</v-btn>
         </template>
       </v-alert>
@@ -502,6 +525,24 @@ const taskHref = (task: PlannedTask): string => `/tasks/${task.taskId}`;
         class="mb-4"
         :text="plan.startable.reason"
       />
+
+      <!-- Why each queued task isn't starting right now. -->
+      <v-card v-if="plan.waiting.length" variant="outlined" class="mb-4">
+        <v-card-text>
+          <div class="text-subtitle-1 font-weight-medium mb-1">Waiting</div>
+          <v-list density="compact" class="pa-0 bg-transparent">
+            <v-list-item v-for="w in plan.waiting" :key="w.taskId" :to="taskHref(w)" class="px-0">
+              <template #prepend>
+                <v-icon icon="mdi-timer-sand" size="small" class="mr-2" />
+              </template>
+              <v-list-item-title class="text-body-2">#{{ w.taskId }} {{ w.title }}</v-list-item-title>
+              <v-list-item-subtitle class="text-caption">
+                {{ projectName(w.projectId) }} · p{{ w.priority }} · {{ usd(w.estimatedCostUsd) }} · {{ w.reason }}
+              </v-list-item-subtitle>
+            </v-list-item>
+          </v-list>
+        </v-card-text>
+      </v-card>
 
       <!-- The timeline itself. -->
       <v-card v-for="(slot, index) in plan.slots" :key="slot.startsAt" class="mb-3" :variant="slot.hypothetical ? 'outlined' : 'elevated'">
@@ -664,6 +705,30 @@ const taskHref = (task: PlannedTask): string => `/tasks/${task.taskId}`;
             density="comfortable"
             class="mt-3"
             hint="Only used for a project with no completed tasks yet"
+            persistent-hint
+          />
+          <div class="text-subtitle-2 mt-5 mb-1">Each day</div>
+          <v-text-field
+            v-model.number="formInteractiveSharePercent"
+            label="Kept for interactive sessions (%)"
+            type="number"
+            step="5"
+            min="0"
+            max="100"
+            density="comfortable"
+            hint="Share of the day budget agents leave for your own sessions"
+            persistent-hint
+          />
+          <v-text-field
+            v-model.number="formBurstPercent"
+            label="Agent burst (%)"
+            type="number"
+            step="5"
+            min="0"
+            max="100"
+            density="comfortable"
+            class="mt-3"
+            hint="How far ahead of an even pace agents may spend, in % of the day budget"
             persistent-hint
           />
         </v-card-text>

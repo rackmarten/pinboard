@@ -1068,6 +1068,35 @@ export interface PlannerSettings {
   sessionBudgetUsd: number;
   defaultTaskCostUsd: number;
   concurrencyGlobal: number;
+  // Share of each day's budget kept for the operator's own sessions, and how
+  // far ahead of an even pace agents may spend, both in percent of the day.
+  interactiveSharePercent: number;
+  burstPercent: number;
+}
+
+// Today's budget and agent pace (the server's plan.ts computeDayPace).
+export interface PlanToday {
+  startsAt: string;
+  endsAt: string;
+  timeZone: string;
+  dayBudgetUsd: number;
+  agentShareUsd: number;
+  agentAllowanceNowUsd: number;
+  agentSpentUsd: number;
+  interactiveReserveUsd: number;
+  interactiveSpentUsd: number;
+  // When agents may next start as far as today's budget goes.
+  nextFreeAt: string | null;
+}
+
+export interface WaitingTask {
+  taskId: number;
+  title: string;
+  projectId: number;
+  priority: number;
+  estimatedCostUsd: number;
+  reason: string;
+  waitUntil: string | null;
 }
 
 export interface BudgetPeriod {
@@ -1117,6 +1146,10 @@ export interface Plan {
   // the global default); `global` the cross-seat cap. Both apply.
   concurrency: { global: number; seat: number; seatRunning: number };
   startable: { tasks: PlannedTask[]; waitUntil: string | null; reason: string | null };
+  // Null without a budget period.
+  today: PlanToday | null;
+  // Every queued task not starting right now, with why.
+  waiting: WaitingTask[];
 }
 
 // the plan is per license - each seat has its own budget period and

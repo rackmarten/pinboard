@@ -113,6 +113,38 @@ describe("against a real database", { skip: adminUrl ? false : "PINBOARD_TEST_DA
     assert.equal(after.sessionWindow.spentUsd, 12.5);
   });
 
+  test("GET /plan shows today's budget, and /plan/next waits once the agent allowance is reached", async () => {
+    const today = (await plan()).today;
+    assert.ok(today, "a period is set, so today is too");
+    assert.equal(today.interactiveSpentUsd, 12.5);
+    assert.equal(today.agentSpentUsd, 0);
+    assert.ok(today.dayBudgetUsd > 0 && today.dayBudgetUsd <= 100, String(today.dayBudgetUsd));
+    assert.ok(Math.abs(today.agentShareUsd - today.dayBudgetUsd * 0.6) < 1e-9);
+    assert.ok(Math.abs(today.interactiveReserveUsd - today.dayBudgetUsd * 0.4) < 1e-9);
+
+    // A roomy 5h window, so the day gate is the one that answers.
+    await sql`UPDATE licenses SET session_budget_usd = 1000 WHERE id = ${licenseId}`;
+    // Inserted directly: queuing through the API wants a ready task.
+    const [created] = await sql<{ id: number }[]>`
+      INSERT INTO tasks (project_id, title, status, executor_mode, autonomy_level)
+      VALUES (${projectIds.mymod}, 'paced', 'queued', 'agent', 2) RETURNING id`;
+    await sql`INSERT INTO usage_events (cost_usd, source, license_id) VALUES (${today.agentShareUsd}, 'handoff', ${licenseId})`;
+
+    try {
+      const next = (await app.inject({ url: `/plan/next?licenseId=${licenseId}` })).json();
+      assert.deepEqual(next.tasks, []);
+      assert.match(next.reason, /today's budget|share/);
+      assert.ok(next.waitUntil);
+      const after = await plan();
+      assert.deepEqual(after.waiting.map((w: { taskId: number }) => w.taskId), [created.id]);
+      assert.equal(after.waiting[0].reason, next.reason);
+    } finally {
+      await sql`DELETE FROM usage_events WHERE source = 'handoff' AND license_id = ${licenseId}`;
+      await sql`DELETE FROM tasks WHERE id = ${created.id}`;
+      await sql`UPDATE licenses SET session_budget_usd = null WHERE id = ${licenseId}`;
+    }
+  });
+
   test("POST /session-links with a cwd and no taskIds attributes the session to a project", async () => {
     assert.deepEqual(await report({ sessionId: "win", cwd: "C:\\Projects\\Games\\Mods\\MyMod" }), { linked: 0, projectId: projectIds.mymod });
     assert.deepEqual(await report({ sessionId: "posix", cwd: "/home/me/projects/my-org/homelab/scripts" }), { linked: 0, projectId: projectIds.homelab });

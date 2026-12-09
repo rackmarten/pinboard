@@ -3,12 +3,19 @@ import { test } from "node:test";
 import {
   OVERLOAD_COVERAGE,
   UNDERLOAD_COVERAGE,
+  agentAllowanceAt,
+  computeDayPace,
   computePace,
+  dayPaceRefusal,
+  dayWindow,
   loadVerdict,
+  localDayBounds,
   packPlan,
   rankRunnableTasks,
   slotTimeCapacity,
   startableNow,
+  waitingReasons,
+  type DayPace,
   type RunnableTask,
 } from "./plan.js";
 import type { PlannedSlot } from "./session-windows.js";
@@ -760,4 +767,219 @@ test("concurrency still limits budget-approved tasks", () => {
   });
   assert.deepEqual(result.tasks, []);
   assert.match(result.reason ?? "", /concurrency limit/);
+});
+
+// --- the day budget and agent pace -----------------------------------------
+
+const TZ = "Europe/Bratislava";
+// Local midnight starting Wednesday 2026-12-09 (CET, UTC+1).
+const DAY0 = new Date("2026-12-08T23:00:00.000Z");
+const at = (hours: number) => new Date(DAY0.getTime() + hours * HOUR);
+
+function pace(overrides: Partial<Parameters<typeof computeDayPace>[0]> = {}): DayPace {
+  return computeDayPace({
+    now: at(0),
+    window: { startsAt: at(0), endsAt: at(24) },
+    // A week left from today's midnight, $700 of it unspent: $100 a day.
+    periodEndsAt: at(24 * 7),
+    periodBudgetUsd: 800,
+    spentBeforeDayUsd: 100,
+    agentSpentUsd: 0,
+    interactiveSpentUsd: 0,
+    interactiveSharePercent: 40,
+    burstPercent: 10,
+    ...overrides,
+  });
+}
+
+test("the local day runs midnight to midnight in the configured zone", () => {
+  const day = localDayBounds(new Date("2026-12-09T22:30:00.000Z"), TZ);
+  assert.equal(day.startsAt.toISOString(), DAY0.toISOString());
+  assert.equal(day.endsAt.toISOString(), at(24).toISOString());
+  // Half past midnight local is already the next day.
+  assert.equal(localDayBounds(new Date("2026-12-09T23:30:00.000Z"), TZ).startsAt.toISOString(), at(24).toISOString());
+});
+
+test("in a zone that springs forward at midnight, the day starts at the change", () => {
+  // Chile: 2026-09-06 00:00 -04 becomes 01:00 -03.
+  const day = localDayBounds(new Date("2026-09-06T12:00:00.000Z"), "America/Santiago");
+  assert.equal(day.startsAt.toISOString(), "2026-09-06T04:00:00.000Z");
+  assert.equal(day.endsAt.toISOString(), "2026-09-07T03:00:00.000Z");
+});
+
+test("a day with a DST change is 23 hours long", () => {
+  const day = localDayBounds(new Date("2026-03-29T12:00:00.000Z"), TZ);
+  assert.equal(day.startsAt.toISOString(), "2026-03-28T23:00:00.000Z");
+  assert.equal(day.endsAt.toISOString(), "2026-03-29T22:00:00.000Z");
+});
+
+test("start of day: remaining / days left, the agents' share, and only the burst allowed yet", () => {
+  const p = pace();
+  assert.equal(p.dayBudgetUsd, 100);
+  assert.equal(p.agentShareUsd, 60);
+  assert.equal(p.interactiveReserveUsd, 40);
+  assert.equal(p.agentAllowanceNowUsd, 10);
+  assert.equal(dayPaceRefusal(p, 2, at(0)), null);
+});
+
+test("mid-day: half the agents' share has been released, plus the burst", () => {
+  const p = pace({ now: at(12) });
+  assert.equal(p.agentAllowanceNowUsd, 40);
+  // Late in the day the burst no longer lifts it past the share itself.
+  assert.equal(agentAllowanceAt(p, at(23)), 60);
+});
+
+test("allowance reached: refused until the allowance covers the cheapest task", () => {
+  const p = pace({ now: at(12), agentSpentUsd: 40 });
+  const refusal = dayPaceRefusal(p, 2, at(12));
+  assert.match(refusal?.reason ?? "", /agent pace/);
+  // 40 + 2 = 42 is reached at (42 - 10) / 60 of the day: 12h48m.
+  assert.equal(refusal?.waitUntil, at(12.8).toISOString());
+});
+
+test("a task bigger than what is left of the agents' share waits until tomorrow", () => {
+  const p = pace({ now: at(20), agentSpentUsd: 55 });
+  const refusal = dayPaceRefusal(p, 8, at(20));
+  assert.match(refusal?.reason ?? "", /share - waiting until tomorrow/);
+  assert.equal(refusal?.waitUntil, at(24).toISOString());
+});
+
+test("a task bigger than the agents' whole share says so rather than promising tomorrow", () => {
+  const refusal = dayPaceRefusal(pace({ now: at(20) }), 70, at(20));
+  assert.match(refusal?.reason ?? "", /bigger than the agents' whole share/);
+});
+
+test("total reached: agents and interactive together at the day budget wait for midnight", () => {
+  const p = pace({ now: at(10), agentSpentUsd: 5, interactiveSpentUsd: 95 });
+  const refusal = dayPaceRefusal(p, 1, at(10));
+  assert.match(refusal?.reason ?? "", /today's budget is spent/);
+  assert.equal(refusal?.waitUntil, at(24).toISOString());
+});
+
+test("interactive spend past its reserve leaves agents only what the day has left", () => {
+  const p = pace({ now: at(20), agentSpentUsd: 10, interactiveSpentUsd: 88 });
+  const refusal = dayPaceRefusal(p, 3, at(20));
+  assert.match(refusal?.reason ?? "", /\$2\.00 left/);
+  assert.equal(refusal?.waitUntil, at(24).toISOString());
+});
+
+test("last partial day: the period ends mid-day and the day gets all that remains", () => {
+  const period = { startsAt: at(-24 * 6), endsAt: at(14) };
+  const window = dayWindow({ startsAt: at(0), endsAt: at(24) }, period);
+  assert.equal(window.endsAt.toISOString(), at(14).toISOString());
+  const p = pace({ now: at(7), window, periodEndsAt: period.endsAt, periodBudgetUsd: 700, spentBeforeDayUsd: 650 });
+  assert.equal(p.dayBudgetUsd, 50);
+  // Half of the 14h window gone: half the $30 share, plus a $5 burst.
+  assert.equal(p.agentAllowanceNowUsd, 20);
+});
+
+test("rolled-over budget: unspent days carry forward into the next", () => {
+  // Six days left, and yesterday spent nothing of its $100.
+  const p = pace({ periodEndsAt: at(24 * 6), periodBudgetUsd: 700, spentBeforeDayUsd: 0 });
+  assert.ok(Math.abs(p.dayBudgetUsd - 700 / 6) < 1e-9);
+});
+
+test("a period that starts mid-day counts only from its start, for its fraction of the day", () => {
+  // A weekly period rolled over at 16:00 local today.
+  const period = { startsAt: at(16), endsAt: at(16 + 24 * 7) };
+  const window = dayWindow({ startsAt: at(0), endsAt: at(24) }, period);
+  assert.equal(window.startsAt.toISOString(), at(16).toISOString());
+  const p = pace({ now: at(20), window, periodEndsAt: period.endsAt, periodBudgetUsd: 840, spentBeforeDayUsd: 0 });
+  // 8h of a 168h period.
+  assert.ok(Math.abs(p.dayBudgetUsd - 40) < 1e-9);
+  assert.ok(Math.abs(p.agentAllowanceNowUsd - (24 * 0.5 + 4)) < 1e-9);
+});
+
+const dayDefaults = { ...startDefaults, sessionRemainingUsd: 100, periodRemainingUsd: 500 };
+
+test("startableNow refuses at the agent allowance and says when it frees up", () => {
+  const result = startableNow({ ...dayDefaults, ranked: [task({ id: 1 })], today: pace({ now: at(12), agentSpentUsd: 40 }), now: at(12) });
+  assert.deepEqual(result.tasks, []);
+  assert.match(result.reason ?? "", /agent pace/);
+  assert.equal(result.waitUntil, at(12.8).toISOString());
+});
+
+test("startableNow refuses once today's total is spent, until midnight", () => {
+  const result = startableNow({ ...dayDefaults, ranked: [task({ id: 1 })], today: pace({ now: at(10), interactiveSpentUsd: 100 }), now: at(10) });
+  assert.deepEqual(result.tasks, []);
+  assert.match(result.reason ?? "", /today's budget is spent/);
+  assert.equal(result.waitUntil, at(24).toISOString());
+});
+
+test("the allowance left caps a batch the way the session budget does", () => {
+  const result = startableNow({
+    ...dayDefaults,
+    concurrency: 3,
+    ranked: [task({ id: 1 }), task({ id: 2 }), task({ id: 3 })],
+    estimate: flat(4),
+    today: pace({ now: at(0), agentSpentUsd: 1 }),
+    now: at(0),
+  });
+  assert.deepEqual(result.tasks.map((t) => t.taskId), [1, 2]);
+});
+
+test("a budget-approved task skips the day pacing and day total gates", () => {
+  for (const today of [pace({ now: at(12), agentSpentUsd: 40 }), pace({ now: at(10), interactiveSpentUsd: 100 })]) {
+    const result = startableNow({
+      ...dayDefaults,
+      ranked: [task({ id: 1, priority: 9 }), task({ id: 2, budgetApproved: true })],
+      today,
+      now: today.startsAt,
+    });
+    assert.deepEqual(result.tasks.map((t) => t.taskId), [2]);
+    assert.equal(result.reason, null);
+  }
+});
+
+test("override skips the day gates too", () => {
+  const result = startableNow({ ...dayDefaults, ranked: [task({ id: 1 })], today: pace({ interactiveSpentUsd: 100 }), override: true });
+  assert.deepEqual(result.tasks.map((t) => t.taskId), [1]);
+});
+
+test("waiting reasons name each queued task's own obstacle", () => {
+  const ranked = [task({ id: 1, priority: 9 }), task({ id: 2, priority: 5 }), task({ id: 3, priority: 1 })];
+  const gateInput = { ...dayDefaults, concurrency: 1, estimate: (t: RunnableTask) => ({ costUsd: t.id === 3 ? 50 : 2, basis: "global-mean" as const }) };
+  const startable = startableNow({ ...gateInput, ranked: ranked.slice(0, 2) });
+  const waiting = waitingReasons({
+    queued: ranked,
+    blocked: new Set([2]),
+    startable,
+    estimate: gateInput.estimate,
+    gate: (t) => startableNow({ ...gateInput, periodRemainingUsd: 10, ranked: [t] }),
+  });
+  assert.deepEqual(
+    waiting.map((w) => [w.taskId, w.reason]),
+    [
+      [2, "waiting on an unfinished dependency"],
+      [3, "no runnable task fits the remaining budget"],
+    ],
+  );
+});
+
+test("a queued task the gate would take alone is shown as behind higher-ranked work", () => {
+  const ranked = [task({ id: 1, priority: 9 }), task({ id: 2 })];
+  const gateInput = { ...dayDefaults, concurrency: 1 };
+  const waiting = waitingReasons({
+    queued: ranked,
+    blocked: new Set(),
+    startable: startableNow({ ...gateInput, ranked }),
+    estimate: flat(2),
+    gate: (t) => startableNow({ ...gateInput, ranked: [t] }),
+  });
+  assert.deepEqual(waiting.map((w) => [w.taskId, w.reason]), [[2, "behind higher-ranked work"]]);
+});
+
+test("the forecast places a budget-approved task even with no budget left in the slot", () => {
+  const result = packPlan({
+    slots: [slot(0)],
+    ranked: [task({ id: 1 }), task({ id: 2, budgetApproved: true })],
+    running: [],
+    estimate: flat(5),
+    pace: { mode: "unthrottled", perSlotUsd: 15, slotCount: 1 },
+    sessionCapUsd: 15,
+    remainingBudgetUsd: 0,
+    concurrency: 2,
+    meanDurationMs: null,
+  });
+  assert.deepEqual(result.slots[0].tasks.map((t) => t.taskId), [2]);
 });
