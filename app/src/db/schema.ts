@@ -10,10 +10,19 @@ import {
   index,
   uniqueIndex,
   customType,
+  date,
 } from "drizzle-orm/pg-core";
 
 // server-kit keyword search, written by src/keywords.ts.
 const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });
+
+// A numeric column read and written as a JS number (drizzle 0.36's numeric
+// is string-only), for a percentage the API hands out as-is.
+const numericNumber = customType<{ data: number; driverData: string }>({
+  dataType: () => "numeric",
+  fromDriver: (value) => Number(value),
+  toDriver: (value) => String(value),
+});
 
 // Task type (idea/research/decision/architecture/implementation/bug/testing/
 // review/deployment/maintenance) and status are plain text rather than a
@@ -101,6 +110,14 @@ export const projects = pgTable("projects", {
   // tasks.relatedProjectIds for the per-task addition; foreman's runner
   // combines project + task lists into the effective repo set for a run.
   relatedProjectIds: integer("related_project_ids").array().notNull().default([]),
+  // The dispatcher's first sort key (plan.ts's rankRunnableTasks): a higher
+  // budget priority runs first, before task priority. 0-1000.
+  budgetPriority: integer("budget_priority").notNull().default(50),
+  // At most this share (1-100) of each day's budget goes to this project,
+  // agent runs plus the interactive sessions attributed to it; once spent its
+  // tasks wait for the next local day (plan.ts's projectShareRefusal). Null
+  // is no cap.
+  dailySharePercent: numericNumber("daily_share_percent"),
   keywords: tsvector("keywords"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index("projects_keywords_idx").using("gin", table.keywords)]);
@@ -922,4 +939,18 @@ export const sessionProjects = pgTable(
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("session_projects_project_id_idx").on(table.projectId)],
+);
+
+// The operator saw a project's spent daily share at a session start
+// (GET /budget/today) and said to carry on: one row per project per local
+// day, so the warning is shown once a day rather than in every session.
+export const projectBudgetAcks = pgTable(
+  "project_budget_acks",
+  {
+    projectId: integer("project_id").notNull().references(() => projects.id),
+    // The local calendar day (YYYY-MM-DD in the planner's day time zone).
+    day: date("day", { mode: "string" }).notNull(),
+    ackedAt: timestamp("acked_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.projectId, table.day] })],
 );

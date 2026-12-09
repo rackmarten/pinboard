@@ -80,6 +80,17 @@ const nextFree = computed(() => {
           </div>
         </div>
       </div>
+      <div v-if="today.projectShares?.length" class="mt-3">
+        <div class="text-caption text-medium-emphasis">Project shares</div>
+        <div v-for="share in today.projectShares" :key="share.projectId" class="d-flex align-center ga-2 text-body-2">
+          <span>{{ share.name }}</span>
+          <v-spacer />
+          <span :class="share.shareSpent ? 'text-warning' : undefined">
+            {{ usd(share.spentUsd) }} <span class="text-medium-emphasis">of {{ usd(share.shareUsd) }}</span>
+          </span>
+          <v-chip v-if="share.shareSpent" size="x-small" variant="tonal" color="warning">runs tomorrow</v-chip>
+        </div>
+      </div>
     </v-card-text>
   </v-card>
 </template>

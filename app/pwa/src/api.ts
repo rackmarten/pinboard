@@ -91,6 +91,10 @@ export interface Project {
   archived: boolean;
   context: string | null;
   relatedProjectIds: number[];
+  // Ranks the project's queued tasks ahead of task priority, 0-1000 (default 50).
+  budgetPriority: number;
+  // At most this % of each day's budget goes to the project; null is no cap.
+  dailySharePercent: number | null;
   createdAt: string;
 }
 
@@ -273,7 +277,12 @@ export function createProject(input: ProjectInput): Promise<Project> {
 
 export function updateProject(
   id: number,
-  input: Partial<ProjectInput> & { archived?: boolean; autoDeployAllowed?: boolean },
+  input: Partial<ProjectInput> & {
+    archived?: boolean;
+    autoDeployAllowed?: boolean;
+    budgetPriority?: number;
+    dailySharePercent?: number | null;
+  },
 ): Promise<Project> {
   return api(`/projects/${id}`, { method: "PATCH", body: JSON.stringify(input) });
 }
@@ -1046,6 +1055,16 @@ export interface PlanToday {
   interactiveSpentUsd: number;
   // When agents may next start as far as today's budget goes.
   nextFreeAt: string | null;
+  // Every project with a daily share; optional for a server that predates it.
+  projectShares?: PlanProjectShare[];
+}
+
+export interface PlanProjectShare {
+  projectId: number;
+  name: string;
+  spentUsd: number;
+  shareUsd: number;
+  shareSpent: boolean;
 }
 
 export interface WaitingTask {

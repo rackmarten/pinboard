@@ -6,9 +6,11 @@ import {
   agentAllowanceAt,
   computeDayPace,
   computePace,
+  computeProjectShares,
   dayPaceRefusal,
   dayWindow,
   loadVerdict,
+  localDateKey,
   localDayBounds,
   packPlan,
   rankRunnableTasks,
@@ -16,6 +18,7 @@ import {
   startableNow,
   waitingReasons,
   type DayPace,
+  type ProjectDayShare,
   type RunnableTask,
 } from "./plan.js";
 import type { PlannedSlot } from "./session-windows.js";
@@ -71,6 +74,21 @@ test("ranking is priority desc then oldest first, unlike the human task list's n
     new Set(),
   );
   assert.deepEqual(ranked.map((t) => t.id), [2, 3, 1]);
+});
+
+test("ranking puts the project's budget priority before task priority, unset reading as 50", () => {
+  const ranked = rankRunnableTasks(
+    [
+      task({ id: 1, priority: 9, budgetPriority: 50 }),
+      task({ id: 2, priority: 1, budgetPriority: 200 }),
+      task({ id: 3, priority: 5, budgetPriority: 200, createdAt: "2026-09-16T02:00:00.000Z" }),
+      task({ id: 4, priority: 5, budgetPriority: 200, createdAt: "2026-09-16T01:00:00.000Z" }),
+      task({ id: 5, priority: 9 }),
+      task({ id: 6, priority: 9, budgetPriority: 0 }),
+    ],
+    new Set(),
+  );
+  assert.deepEqual(ranked.map((t) => t.id), [4, 3, 2, 1, 5, 6]);
 });
 
 test("ranking drops human-only tasks, missing autonomy, and autonomy above the ceiling", () => {
@@ -982,4 +1000,110 @@ test("the forecast places a budget-approved task even with no budget left in the
     meanDurationMs: null,
   });
   assert.deepEqual(result.slots[0].tasks.map((t) => t.taskId), [2]);
+});
+
+// --- project daily share ---------------------------------------------------
+
+function shares(...list: ProjectDayShare[]): Map<number, ProjectDayShare> {
+  return new Map(list.map((s) => [s.projectId, s]));
+}
+
+test("computeProjectShares takes each share of the day budget, skipping projects without one", () => {
+  const result = computeProjectShares(
+    { dayBudgetUsd: 80 },
+    [
+      { id: 1, name: "One", dailySharePercent: 25 },
+      { id: 2, name: "Two", dailySharePercent: null },
+      { id: 3, name: "Three", dailySharePercent: 12.5 },
+    ],
+    new Map([
+      [1, 7],
+      [2, 50],
+      [null, 3],
+    ]),
+  );
+  assert.deepEqual([...result.values()], [
+    { projectId: 1, name: "One", spentUsd: 7, shareUsd: 20 },
+    { projectId: 3, name: "Three", spentUsd: 0, shareUsd: 10 },
+  ]);
+});
+
+test("a project whose daily share is spent waits until midnight, named in the reason", () => {
+  const result = startableNow({
+    ...dayDefaults,
+    ranked: [task({ id: 1, projectId: 7 })],
+    today: pace({ now: at(10) }),
+    projectShares: shares({ projectId: 7, name: "MyGame", spentUsd: 10, shareUsd: 10 }),
+    now: at(10),
+  });
+  assert.deepEqual(result.tasks, []);
+  assert.equal(result.reason, "MyGame daily share spent, runs tomorrow");
+  assert.equal(result.waitUntil, at(24).toISOString());
+});
+
+test("a spent share holds back only its own project, the rest of the queue runs", () => {
+  const result = startableNow({
+    ...dayDefaults,
+    concurrency: 3,
+    ranked: [task({ id: 1, projectId: 7, priority: 9 }), task({ id: 2, projectId: 8 }), task({ id: 3, projectId: 9 })],
+    today: pace({ now: at(10) }),
+    projectShares: shares(
+      { projectId: 7, name: "Spent", spentUsd: 12, shareUsd: 10 },
+      { projectId: 8, name: "Room", spentUsd: 5, shareUsd: 10 },
+    ),
+    now: at(10),
+  });
+  assert.deepEqual(result.tasks.map((t) => t.taskId), [2, 3]);
+});
+
+test("every candidate held back by a share names each project once", () => {
+  const result = startableNow({
+    ...dayDefaults,
+    ranked: [task({ id: 1, projectId: 7 }), task({ id: 2, projectId: 8 }), task({ id: 3, projectId: 7 })],
+    today: pace({ now: at(10) }),
+    projectShares: shares({ projectId: 7, name: "A", spentUsd: 10, shareUsd: 10 }, { projectId: 8, name: "B", spentUsd: 3, shareUsd: 1 }),
+    now: at(10),
+  });
+  assert.equal(result.reason, "A, B daily share spent, runs tomorrow");
+});
+
+test("a budget-approved task skips its project's spent share, and override skips it too", () => {
+  const input = {
+    ...dayDefaults,
+    today: pace({ now: at(10) }),
+    projectShares: shares({ projectId: 7, name: "MyGame", spentUsd: 10, shareUsd: 10 }),
+    now: at(10),
+  };
+  const approved = startableNow({ ...input, ranked: [task({ id: 1, projectId: 7, priority: 9 }), task({ id: 2, projectId: 7, budgetApproved: true })] });
+  assert.deepEqual(approved.tasks.map((t) => t.taskId), [2]);
+  const overridden = startableNow({ ...input, ranked: [task({ id: 1, projectId: 7 })], override: true });
+  assert.deepEqual(overridden.tasks.map((t) => t.taskId), [1]);
+});
+
+test("without today's budget (no period) no share applies", () => {
+  const result = startableNow({
+    ...dayDefaults,
+    ranked: [task({ id: 1, projectId: 7 })],
+    projectShares: shares({ projectId: 7, name: "MyGame", spentUsd: 10, shareUsd: 10 }),
+  });
+  assert.deepEqual(result.tasks.map((t) => t.taskId), [1]);
+});
+
+test("the share gate's waiting reason reaches the Plan screen per task", () => {
+  const gateInput = {
+    ...dayDefaults,
+    today: pace({ now: at(10) }),
+    projectShares: shares({ projectId: 7, name: "MyGame", spentUsd: 10, shareUsd: 10 }),
+    now: at(10),
+  };
+  const ranked = [task({ id: 1, projectId: 7, priority: 9 }), task({ id: 2, projectId: 8 })];
+  const startable = startableNow({ ...gateInput, ranked });
+  assert.deepEqual(startable.tasks.map((t) => t.taskId), [2]);
+  const waiting = waitingReasons({ queued: ranked, blocked: new Set(), startable, estimate: flat(2), gate: (t) => startableNow({ ...gateInput, ranked: [t] }) });
+  assert.deepEqual(waiting.map((w) => [w.taskId, w.reason, w.waitUntil]), [[1, "MyGame daily share spent, runs tomorrow", at(24).toISOString()]]);
+});
+
+test("localDateKey is the calendar date in the zone, not in UTC", () => {
+  assert.equal(localDateKey(new Date("2026-12-09T23:30:00.000Z"), TZ), "2026-12-10");
+  assert.equal(localDateKey(new Date("2026-12-09T22:30:00.000Z"), TZ), "2026-12-09");
 });

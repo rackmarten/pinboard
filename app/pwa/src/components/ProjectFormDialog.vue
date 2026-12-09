@@ -40,6 +40,8 @@ const defaultReasoningEffort = ref<ReasoningEffortField>("inherit");
 const reasoningEffortOptions = reasoningEffortItems("Foreman default");
 const context = ref("");
 const relatedProjectIds = ref<number[]>([]);
+const budgetPriority = ref("50");
+const dailySharePercent = ref("");
 const saving = ref(false);
 const error = ref<string | null>(null);
 
@@ -67,6 +69,8 @@ function reset(): void {
   defaultReasoningEffort.value = toReasoningEffortField(p?.defaultReasoningEffort);
   context.value = p?.context ?? "";
   relatedProjectIds.value = p?.relatedProjectIds ?? [];
+  budgetPriority.value = String(p?.budgetPriority ?? 50);
+  dailySharePercent.value = p?.dailySharePercent == null ? "" : String(p.dailySharePercent);
   error.value = null;
 }
 
@@ -77,6 +81,16 @@ watch(() => props.modelValue, (open) => {
 async function save(): Promise<void> {
   if (!slug.value.trim() || !name.value.trim()) {
     error.value = "Slug and name are required";
+    return;
+  }
+  const priority = String(budgetPriority.value).trim() === "" ? Number.NaN : Number(budgetPriority.value);
+  const share = dailySharePercent.value.trim() === "" ? null : Number(dailySharePercent.value);
+  if (props.project && (!Number.isInteger(priority) || priority < 0 || priority > 1000)) {
+    error.value = "Budget priority must be a whole number from 0 to 1000";
+    return;
+  }
+  if (props.project && share !== null && !(share >= 1 && share <= 100)) {
+    error.value = "Daily share must be from 1 to 100%, or empty for no cap";
     return;
   }
   saving.value = true;
@@ -95,7 +109,9 @@ async function save(): Promise<void> {
     relatedProjectIds: relatedProjectIds.value,
   };
   try {
-    const saved = props.project ? await updateProject(props.project.id, input) : await createProject(input);
+    const saved = props.project
+      ? await updateProject(props.project.id, { ...input, budgetPriority: priority, dailySharePercent: share })
+      : await createProject(input);
     emit("saved", saved);
     emit("update:modelValue", false);
   } catch (err) {
@@ -196,6 +212,31 @@ async function save(): Promise<void> {
           hint="How hard the model thinks on this project's tasks when a task sets none of its own. Separate from a task's story-point effort."
           persistent-hint
         />
+        <div v-if="project" class="d-flex flex-wrap ga-3">
+          <v-text-field
+            v-model="budgetPriority"
+            label="Budget priority"
+            type="number"
+            min="0"
+            max="1000"
+            density="comfortable"
+            hint="0-1000, default 50. Higher runs this project's queued tasks first, before task priority."
+            persistent-hint
+            style="min-width: 200px"
+          />
+          <v-text-field
+            v-model="dailySharePercent"
+            label="Daily share"
+            type="number"
+            min="1"
+            max="100"
+            suffix="%"
+            density="comfortable"
+            hint="At most this much of each day's budget (agents and your sessions here). Empty is no cap."
+            persistent-hint
+            style="min-width: 200px"
+          />
+        </div>
         <v-alert v-if="error" type="error" density="compact" variant="tonal">{{ error }}</v-alert>
       </v-card-text>
       <v-card-actions>

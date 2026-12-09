@@ -100,6 +100,12 @@ watch(projectId, load);
         <v-chip v-if="project.defaultReasoningEffort" size="small" variant="tonal" prepend-icon="mdi-brain">
           reasoning {{ project.defaultReasoningEffort }}
         </v-chip>
+        <v-chip v-if="project.budgetPriority !== 50" size="small" variant="tonal" prepend-icon="mdi-sort-descending">
+          budget priority {{ project.budgetPriority }}
+        </v-chip>
+        <v-chip v-if="project.dailySharePercent !== null" size="small" variant="tonal" prepend-icon="mdi-chart-pie">
+          {{ project.dailySharePercent }}% of the day
+        </v-chip>
         <v-btn variant="tonal" prepend-icon="mdi-pencil" @click="showEdit = true">Edit</v-btn>
       </div>
 
