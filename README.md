@@ -34,8 +34,7 @@ You plan and review in pinboard; foreman picks up what you queue and does it.
   <img src="docs/screenshots/inbox-dark.png" width="49%" alt="Needs you: an open agent question with three options and a recommended one, above the review queue with a handoff summary and checklist">
 </p>
 <p>
-  <img src="docs/screenshots/plan-dark.png" width="49%" alt="Plan view: budget left in the period, spend in the current session window, and queued tasks laid out across upcoming windows">
-  <img src="docs/screenshots/governor-dark.png" width="49%" alt="Governor view: weekly and session allowance readings, implied cost per percent, the budget rate and concurrency">
+  <img src="docs/screenshots/plan-dark.png" width="49%" alt="Plan view: budget left in the period, spend in the current session window, and queued tasks laid out across upcoming windows, with the weekly and session % calibration">
 </p>
 <p>
   <img src="docs/screenshots/phone-task-list-dark.png" width="24%" alt="Task list at phone width">

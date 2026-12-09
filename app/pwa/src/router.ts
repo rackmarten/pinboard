@@ -8,7 +8,6 @@ import ProjectDetailView from "./views/ProjectDetailView.vue";
 import InboxView from "./views/InboxView.vue";
 import WorkersView from "./views/WorkersView.vue";
 import UsageView from "./views/UsageView.vue";
-import GovernorView from "./views/GovernorView.vue";
 import PlanView from "./views/PlanView.vue";
 import ChatListView from "./views/ChatListView.vue";
 import ChatNewView from "./views/ChatNewView.vue";
@@ -32,7 +31,6 @@ export const router: Router = createHomelabRouter([
   { path: "/workers", component: WorkersView },
   { path: "/usage", component: UsageView },
   { path: "/plan", component: PlanView },
-  { path: "/governor", component: GovernorView },
   // /chat and /chat/:id are the same route record (optional
   // param) so ChatListView - which on desktop (`lg`+) renders the thread
   // list as a persistent sidebar - is never remounted when the selected

@@ -26,7 +26,6 @@ const shots = [
   { name: "task-detail-dark", path: `/tasks/${story.id}`, viewport: desktop, scheme: "dark" },
   { name: "inbox-dark", path: "/inbox", viewport: desktop, scheme: "dark" },
   { name: "plan-dark", path: "/plan", viewport: desktop, scheme: "dark" },
-  { name: "governor-dark", path: "/governor", viewport: desktop, scheme: "dark" },
   { name: "phone-task-list-dark", path: "/tasks", viewport: phone, scheme: "dark" },
   { name: "phone-inbox-dark", path: "/inbox", viewport: phone, scheme: "dark" },
 ];

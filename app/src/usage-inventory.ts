@@ -9,7 +9,6 @@ export const USAGE_INVENTORY: UsageInventoryItem[] = [
   { kind: "view", key: "/agents" },
   { kind: "view", key: "/chat/:id?" },
   { kind: "view", key: "/chat/new" },
-  { kind: "view", key: "/governor" },
   { kind: "view", key: "/inbox" },
   { kind: "view", key: "/notifications" },
   { kind: "view", key: "/plan" },

@@ -160,6 +160,13 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
   per run, and the share of tasks sent back to rework, per model.
 
 ### Changed
+- The Plan screen is the only budget screen. The Governor view is gone from
+  the nav and router; its useful part moved onto Plan as a Calibration card:
+  record the weekly or 5h % reading, see the $ per 1% the last two readings
+  imply, and the implied weekly budget ($/% x 100) as a hint next to the
+  period budget. The budget-rate and concurrency panels are dropped from the
+  UI (set a rate with `POST /governor/rates`). The `/governor/*` API routes
+  stay.
 - The "My time" tab keeps only the "waiting on a human" table and a link to
   the usage dashboard. `GET /usage/my-time` returns `{weeks, waiting,
   usageDashboardUrl}` and no longer takes `days`.
@@ -225,6 +232,8 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
   means.
 
 ### Removed
+- The unused `GOVERNOR_PRIORITY_GATE` setting and the `priorityGate` field
+  of `GET /governor/status` `thresholds`.
 - pinboard's own PWA activity tracker, replaced by ui-kit's: `POST
   /activity`, `GET`/`PUT /me/settings` (the per-operator `usageTracking`
   switch) and the activity half of `GET /usage/my-time`. Migration 0051

@@ -503,7 +503,7 @@ export interface GovernorStatus {
   session: ScopeStatus;
   state: GovernorState;
   reserveFloorPercent: number;
-  thresholds: { overRatePercent: number; dangerPercent: number; criticalPercent: number; priorityGate: number };
+  thresholds: { overRatePercent: number; dangerPercent: number; criticalPercent: number };
   nextWeeklyResetAt: string;
   hoursUntilWeeklyReset: number;
   concurrency: { limits: typeof config.governor.concurrency; executing: ExecutingTask[] };
@@ -530,7 +530,6 @@ export async function getGovernorStatus(): Promise<GovernorStatus> {
       overRatePercent: config.governor.overRateThresholdPercent,
       dangerPercent: config.governor.dangerThresholdPercent,
       criticalPercent: config.governor.criticalThresholdPercent,
-      priorityGate: config.governor.priorityGate,
     },
     nextWeeklyResetAt: reset.toISOString(),
     hoursUntilWeeklyReset: (reset.getTime() - Date.now()) / 3_600_000,

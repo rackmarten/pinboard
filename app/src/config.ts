@@ -50,7 +50,6 @@ export const config = {
     overRateThresholdPercent: Number(process.env.GOVERNOR_OVER_RATE_THRESHOLD_PERCENT ?? 25),
     dangerThresholdPercent: Number(process.env.GOVERNOR_DANGER_THRESHOLD_PERCENT ?? 10),
     criticalThresholdPercent: Number(process.env.GOVERNOR_CRITICAL_THRESHOLD_PERCENT ?? 0),
-    priorityGate: Number(process.env.GOVERNOR_PRIORITY_GATE ?? 5),
     // Weekly reset day/hour (0=Sunday, server-local time) - the operator has
     // observed this as Friday 16:00; adjust here if that turns out wrong.
     resetDayOfWeek: Number(process.env.GOVERNOR_RESET_DAY_OF_WEEK ?? 5),
