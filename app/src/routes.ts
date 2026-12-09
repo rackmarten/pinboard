@@ -38,6 +38,7 @@ import { actorFromHeaders, identitySettings } from "./identity.js";
 import { asksForTask } from "./asks.js";
 import { loadNow, upsertSessionLinks } from "./now.js";
 import { upsertSessionProject } from "./session-projects.js";
+import { acknowledgeProjectBudget, getBudgetToday, validateBudgetPriority, validateDailySharePercent } from "./budget-today.js";
 import {
   ChatEventError,
   EVENTS_PER_THREAD_CAP,
@@ -681,8 +682,16 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       archived?: boolean;
       context?: string;
       relatedProjectIds?: number[];
+      budgetPriority?: number;
+      dailySharePercent?: number | null;
     };
     if ("reviewMode" in body) validateReviewMode(body.reviewMode);
+    try {
+      if ("budgetPriority" in body) validateBudgetPriority(body.budgetPriority);
+      if ("dailySharePercent" in body) validateDailySharePercent(body.dailySharePercent);
+    } catch (err) {
+      throw badRequest(err instanceof Error ? err.message : String(err));
+    }
     if ("defaultReasoningEffort" in body) validateReasoningEffort("defaultReasoningEffort", body.defaultReasoningEffort);
     if (body.parentProjectId != null) await assertNoProjectCycle(body.parentProjectId, id);
     if (body.relatedProjectIds) await assertProjectIdsExist(body.relatedProjectIds);
@@ -1890,6 +1899,44 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       const linked = await upsertSessionLinks({ sessionId: body.sessionId, cwd, taskIds: body.taskIds ?? [], at });
       const projectId = cwd === undefined ? null : await upsertSessionProject({ sessionId: body.sessionId, cwd, at });
       return { linked, projectId };
+    },
+  );
+
+  // today's budget in a sentence for a session-start hook, and the session's
+  // project (by cwd, else by an earlier /session-links report) with its daily
+  // share. The license is ?licenseId=, else the one running as ?linuxUser=,
+  // else the default. See budget-today.ts.
+  app.get("/budget/today", async (req) => {
+    const q = req.query as { sessionId?: string; cwd?: string; licenseId?: string; linuxUser?: string };
+    let licenseId: number | null = q.licenseId ? Number(q.licenseId) : null;
+    if (licenseId !== null && !Number.isInteger(licenseId)) throw badRequest("licenseId must be an integer");
+    if (licenseId === null && q.linuxUser) {
+      const licenseRows = await db.select({ id: licenses.id, linuxUser: licenses.linuxUser }).from(licenses);
+      licenseId = licenseIdForLinuxUser(licenseRows, q.linuxUser);
+      if (licenseId === null) throw badRequest(`no license runs as linux user '${q.linuxUser}'`);
+    }
+    return getBudgetToday({ licenseId: licenseId ?? (await getDefaultLicenseId()), sessionId: q.sessionId || undefined, cwd: q.cwd || undefined });
+  });
+
+  // the operator saw the project's spent daily share and carries on: the
+  // warning stays out of /budget/today for the rest of the local day.
+  app.post(
+    "/budget/ack",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["projectId"],
+          additionalProperties: false,
+          properties: { projectId: { type: "integer", minimum: 1 } },
+        },
+      },
+    },
+    async (req, reply) => {
+      const { projectId } = req.body as { projectId: number };
+      const ack = await acknowledgeProjectBudget(projectId);
+      if (!ack) return reply.code(404).send({ error: "project not found" });
+      return ack;
     },
   );
 

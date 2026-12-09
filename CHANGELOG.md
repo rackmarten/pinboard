@@ -36,6 +36,18 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
 - The Plan screen has a Today card with those figures, lists every waiting
   task with its reason, and edits the interactive share and burst next to
   the other planner settings.
+- Projects have a `budgetPriority` (0-1000, default 50) that ranks their
+  queued tasks ahead of task priority, and an optional `dailySharePercent`
+  (1-100) capping their share of each day's budget, agent runs plus the
+  interactive sessions attributed to them. A project at its share waits
+  until midnight ("<Project> daily share spent, runs tomorrow") while the
+  rest of the queue runs; `budget-approved` tasks skip it. Both are set
+  with `PATCH /projects/:id` and on the project page, and the Plan screen's
+  Today card lists each project's share and spend.
+- `GET /budget/today?sessionId=&cwd=` answers a session-start hook with one
+  sentence on today's budget, plus one about the session's project while
+  its daily share is spent, until `POST /budget/ack {projectId}`
+  acknowledges it for the day.
 - Planner settings `interactiveSharePercent` (default 40) and `burstPercent`
   (default 10) in `GET`/`PUT /settings/planner`.
 - Usage tracking through server-kit and ui-kit, sent to a central usage

@@ -83,3 +83,22 @@ export async function interactiveSpendByProject(start: Date, end: Date, licenseI
   `;
   return new Map(rows.map((r) => [r.project_id, Number(r.total)]));
 }
+
+// One license's spend in [start, end) per project, as a project's daily share
+// counts it: agent runs by their task's project, chat threads by their task's
+// project else their own, interactive sessions by the project their cwd
+// resolved to. Spend with no project is
+// under the null key.
+export async function daySpendByProject(start: Date, end: Date, licenseId: number): Promise<Map<number | null, number>> {
+  const rows = await sql<{ project_id: number | null; total: string }[]>`
+    select coalesce(t.project_id, ct.project_id, sp.project_id) as project_id, coalesce(sum(ue.cost_usd::numeric), 0) as total
+    from usage_events ue
+    left join tasks t on t.id = ue.task_id
+    left join chat_threads ct on ct.id = ue.chat_thread_id
+    left join session_projects sp on ue.source = 'interactive' and sp.session_id = ue.session_id
+    where ue.license_id = ${licenseId}
+      and ue.occurred_at >= ${start.toISOString()} and ue.occurred_at < ${end.toISOString()}
+    group by 1
+  `;
+  return new Map(rows.map((r) => [r.project_id, Number(r.total)]));
+}

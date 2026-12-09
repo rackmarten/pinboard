@@ -181,7 +181,7 @@ the root. Old root API calls are no longer aliased.
 | --- | --- |
 | `GET /health` | Liveness + DB check |
 | `GET /projects` / `POST /projects` | List / create projects (`localPath` is the local checkout's path relative to `work`'s workspace root, e.g. `my-org/my-repo`; used by `work plan sync`) |
-| `GET /projects/:id` / `PATCH /projects/:id` | Read / update a project. `reviewMode` is `standard` or `playtest` (400 otherwise). `defaultReasoningEffort` is `medium`, `high` or `null` (see "Reasoning effort") |
+| `GET /projects/:id` / `PATCH /projects/:id` | Read / update a project. `reviewMode` is `standard` or `playtest` (400 otherwise). `defaultReasoningEffort` is `medium`, `high` or `null` (see "Reasoning effort"). `budgetPriority` is an integer 0-1000 (default 50) and `dailySharePercent` a number 1-100 or `null` (no cap), see "Project budget priority and daily share" |
 | `GET /projects/:id/handoffs?limit=` | Latest handoffs for a project, most recent first - powers `work plan sync` |
 | `GET /tasks?projectId=&status=&phase=&taskType=&executorMode=&parentTaskId=&q=&doneSince=&view=` | Filtered task list. `status` and `phase` take comma lists; `phase` (see "Phases and stories", an unknown one is a 400) is narrowed by `status` when both are given. Each row carries `parentTaskId` (from `parent`/`child` relations, `null` if none); `parentTaskId=` lists that task's children. `q` matches the id (`12` or `#12`) or title and description keywords. `doneSince=<ISO time>` keeps `done` tasks updated after it. `view=summary` leaves out `description`, the repair notes, the root-grant and session fields, which is what the PWA's lists ask for. A `story` row also carries its `rollup` (see "Phases and stories") |
 | `GET /tasks/counts` | Task counts as `[{status, phase, projectId, count}]`, for the Dashboard; per-phase counts are the sum over a phase's rows |
@@ -249,6 +249,8 @@ the root. Old root API calls are no longer aliased.
 | `PATCH /plan/periods/:id` | Update a period's budget, dates or note |
 | `GET /settings/planner` / `PUT /settings/planner` | Session window budget, cold-start task cost, the global concurrency limit, `useEffortScaling` (default `true`), `interactiveSharePercent` (share of each day's budget kept for interactive sessions, default `40`) and `burstPercent` (how far agents may run ahead of an even daily pace, in percent of the day budget, default `10`); both percents are integers 0-100, editable in the Plan screen's settings. Other unset fields fall back to the `GOVERNOR_*` env defaults |
 | `POST /tasks/:id/labels` / `DELETE /tasks/:id/labels/:labelId` | Assign / remove a label |
+| `GET /budget/today?sessionId=&cwd=&licenseId=&linuxUser=` | Today's budget for a session-start hook: `{line, project}`. `line` is one sentence, `Today: $X of $Y used (agents $A, you $B of $R reserve).`, followed by a sentence about the session's project while its daily share is spent and not acknowledged today. `project` is `{id, slug, name, spentUsd, shareUsd, shareSpent, acknowledged}` (`shareUsd` null without a share) or `null`: the project the `cwd` resolves to (same matching as `POST /session-links`), else the one the session id was attributed to earlier. The license is `licenseId`, else the one running as `linuxUser` (unknown: 400), else the default |
+| `POST /budget/ack` | `{projectId}`: the operator saw that project's spent share; `GET /budget/today` leaves its sentence out for the rest of the local day. Idempotent; returns `{projectId, day}`, 404 for an unknown project |
 
 #### Daily budget and agent pace
 
@@ -275,6 +277,21 @@ period's last day). Two limits: a run's cost counts only once its handoff
 lands, so runs already going don't hold back the next start; and the slot
 timeline is a forecast against the period and 5h windows that doesn't model
 the day gates.
+
+#### Project budget priority and daily share
+
+The dispatcher ranks queued tasks by their project's `budgetPriority`
+(higher first, default 50), then task priority, then oldest first, so the
+project the operator ranks higher gets the day's budget first.
+
+A project with a `dailySharePercent` gets at most that share of each day's
+budget. Its spend today is its agent runs, its chat threads (by their task's
+project, else the thread's own) plus the interactive sessions attributed to it by cwd. Once that
+reaches the share, its queued tasks wait until midnight with the reason
+`<Project> daily share spent, runs tomorrow`, and the rest of the queue
+carries on. A `budget-approved` task skips the share as it skips the other
+budget gates. The Plan screen's Today card lists every project with a share
+and its spend; both fields are edited on the project page.
 
 `estimatedEffort` is constrained to `1, 2, 3, 5, 8, 13` (a story-point-like
 AI effort scale, not engineering time) - the I0 spike found an

@@ -46,6 +46,23 @@ describe("TodayCard", () => {
     expect(tomorrow).toContain("agents wait until tomorrow");
   });
 
+  it("lists each project with a daily share and its spend, flagging a spent one", async () => {
+    const html = await render({
+      ...today,
+      projectShares: [
+        { projectId: 1, name: "MyGame", spentUsd: 12, shareUsd: 10, shareSpent: true },
+        { projectId: 2, name: "Homelab", spentUsd: 3, shareUsd: 20, shareSpent: false },
+      ],
+    });
+    expect(html).toContain("Project shares");
+    expect(html).toContain("MyGame");
+    expect(html).toContain("of $10.00");
+    expect(html).toContain("Homelab");
+    expect(html).toContain("of $20.00");
+    expect(html.match(/runs tomorrow/g)).toHaveLength(1);
+    expect(await render(today)).not.toContain("Project shares");
+  });
+
   it("flags interactive spend past its reserve", async () => {
     const html = await render({ ...today, interactiveSpentUsd: 45 });
     expect(html).toContain("over the reserve");
