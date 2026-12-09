@@ -55,6 +55,9 @@ export const config = {
     // observed this as Friday 16:00; adjust here if that turns out wrong.
     resetDayOfWeek: Number(process.env.GOVERNOR_RESET_DAY_OF_WEEK ?? 5),
     resetHour: Number(process.env.GOVERNOR_RESET_HOUR ?? 16),
+    // The zone whose midnight starts the planner's budget day (plan.ts's
+    // computeDayPace): the operator's own, PUSH_TIME_ZONE, else the server's.
+    dayTimeZone: dayTimeZone(process.env.PUSH_TIME_ZONE),
     // $-based planner defaults, overridable per-install from the
     // Plan screen (app_settings) - see settings.ts's getPlannerSettings.
     // sessionBudgetUsd is the operator's own reading of what one 5h window is
@@ -90,3 +93,17 @@ export const config = {
     dashboardUrl: (process.env.USAGE_DASHBOARD_URL ?? "").trim(),
   },
 };
+
+// A zone Intl doesn't know would make every plan read throw, stopping
+// dispatch, so a bad PUSH_TIME_ZONE falls back to the server's zone.
+function dayTimeZone(configured: string | undefined): string {
+  const server = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (!configured) return server;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: configured });
+    return configured;
+  } catch {
+    console.warn(`PUSH_TIME_ZONE "${configured}" is not a known time zone; the budget day uses ${server}`);
+    return server;
+  }
+}

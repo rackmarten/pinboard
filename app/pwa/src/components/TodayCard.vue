@@ -1,0 +1,85 @@
+<script setup lang="ts">
+// Today's slice of the period budget: what the day gets, how far the agents'
+// even pace has got, and how much of the operator's interactive reserve is
+// used. The figures are the server's (plan.ts computeDayPace); this only lays
+// them out.
+import { computed } from "vue";
+import type { PlanToday } from "../api.js";
+
+const props = defineProps<{ today: PlanToday }>();
+
+function usd(value: number): string {
+  return `$${value.toFixed(2)}`;
+}
+
+function clock(iso: string): string {
+  return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+const percentOf = (part: number, whole: number): number => (whole > 0 ? Math.min(100, (part / whole) * 100) : 0);
+
+const totalSpent = computed(() => props.today.agentSpentUsd + props.today.interactiveSpentUsd);
+const agentBar = computed(() => percentOf(props.today.agentSpentUsd, props.today.agentShareUsd));
+const allowanceBar = computed(() => percentOf(props.today.agentAllowanceNowUsd, props.today.agentShareUsd));
+const interactiveBar = computed(() => percentOf(props.today.interactiveSpentUsd, props.today.interactiveReserveUsd));
+const interactiveOver = computed(() => props.today.interactiveSpentUsd > props.today.interactiveReserveUsd);
+
+// nextFreeAt at or after the day's end means nothing more starts today.
+const nextFree = computed(() => {
+  const at = props.today.nextFreeAt;
+  if (!at) return "the pace allows a start now";
+  if (new Date(at).getTime() >= new Date(props.today.endsAt).getTime()) return "agents wait until tomorrow";
+  return `agents may start again at ${clock(at)}`;
+});
+</script>
+
+<template>
+  <v-card variant="tonal" class="mb-4">
+    <v-card-text>
+      <div class="d-flex align-center flex-wrap ga-2 mb-3">
+        <v-icon icon="mdi-calendar-today" />
+        <span class="text-subtitle-1 font-weight-medium">Today</span>
+        <span class="text-caption text-medium-emphasis">until {{ clock(today.endsAt) }} ({{ today.timeZone }})</span>
+        <v-spacer />
+        <span class="text-body-2">
+          {{ usd(totalSpent) }} <span class="text-medium-emphasis">of {{ usd(today.dayBudgetUsd) }} spent</span>
+        </span>
+      </div>
+      <div class="d-flex flex-wrap ga-6">
+        <div style="min-width: 200px" class="flex-grow-1">
+          <div class="text-caption text-medium-emphasis">Agents</div>
+          <div class="text-h6">
+            {{ usd(today.agentSpentUsd) }}
+            <span class="text-body-2 text-medium-emphasis">of {{ usd(today.agentAllowanceNowUsd) }} allowed so far</span>
+          </div>
+          <v-progress-linear
+            :model-value="agentBar"
+            :buffer-value="allowanceBar"
+            height="6"
+            rounded
+            class="my-1"
+          />
+          <div class="text-caption text-medium-emphasis">{{ usd(today.agentShareUsd) }} for the whole day · {{ nextFree }}</div>
+        </div>
+        <div style="min-width: 200px" class="flex-grow-1">
+          <div class="text-caption text-medium-emphasis">Interactive</div>
+          <div class="text-h6">
+            {{ usd(today.interactiveSpentUsd) }}
+            <span class="text-body-2 text-medium-emphasis">of {{ usd(today.interactiveReserveUsd) }} reserved</span>
+          </div>
+          <v-progress-linear
+            :model-value="interactiveBar"
+            :color="interactiveOver ? 'warning' : undefined"
+            height="6"
+            rounded
+            class="my-1"
+          />
+          <div class="text-caption text-medium-emphasis">
+            <template v-if="interactiveOver">over the reserve, which leaves agents less of the day</template>
+            <template v-else>kept for your own sessions</template>
+          </div>
+        </div>
+      </div>
+    </v-card-text>
+  </v-card>
+</template>

@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import { createSSRApp, h } from "vue";
+import { renderToString } from "vue/server-renderer";
+import { createVuetify } from "vuetify";
+import * as components from "vuetify/components";
+import type { PlanToday } from "../api.js";
+import TodayCard from "./TodayCard.vue";
+
+async function render(today: PlanToday): Promise<string> {
+  const app = createSSRApp({ render: () => h(TodayCard, { today }) });
+  app.use(createVuetify({ components }));
+  return renderToString(app);
+}
+
+const today: PlanToday = {
+  startsAt: "2026-12-08T23:00:00.000Z",
+  endsAt: "2026-12-09T23:00:00.000Z",
+  timeZone: "Europe/Bratislava",
+  dayBudgetUsd: 100,
+  agentShareUsd: 60,
+  agentAllowanceNowUsd: 40,
+  agentSpentUsd: 25,
+  interactiveReserveUsd: 40,
+  interactiveSpentUsd: 12.5,
+  nextFreeAt: null,
+};
+
+describe("TodayCard", () => {
+  it("shows the day budget, the agents' pace and the interactive reserve", async () => {
+    const html = await render(today);
+    expect(html).toContain("$37.50");
+    expect(html).toContain("of $100.00 spent");
+    expect(html).toContain("$25.00");
+    expect(html).toContain("of $40.00 allowed so far");
+    expect(html).toContain("$60.00 for the whole day");
+    expect(html).toContain("$12.50");
+    expect(html).toContain("of $40.00 reserved");
+    expect(html).toContain("Europe/Bratislava");
+    expect(html).toContain("the pace allows a start now");
+  });
+
+  it("says when agents may start again, and when not before tomorrow", async () => {
+    const later = await render({ ...today, agentSpentUsd: 40, nextFreeAt: "2026-12-09T12:00:00.000Z" });
+    expect(later).toContain("agents may start again at");
+    const tomorrow = await render({ ...today, nextFreeAt: today.endsAt });
+    expect(tomorrow).toContain("agents wait until tomorrow");
+  });
+
+  it("flags interactive spend past its reserve", async () => {
+    const html = await render({ ...today, interactiveSpentUsd: 45 });
+    expect(html).toContain("over the reserve");
+  });
+});
