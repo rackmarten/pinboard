@@ -172,6 +172,10 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
   per run, and the share of tasks sent back to rework, per model.
 
 ### Changed
+- With nothing left in the budget period (or none set), `GET /budget/today` and the
+  Plan screen's Today card say the week is spent, with the overshoot and when it
+  resets, instead of a `$0.00` day, and no project's daily share reads as spent
+  in that state, so session starts don't ask for an acknowledgement per project.
 - The Plan screen is the only budget screen. The Governor view is gone from
   the nav and router; its useful part moved onto Plan as a Calibration card:
   record the weekly or 5h % reading, see the $ per 1% the last two readings

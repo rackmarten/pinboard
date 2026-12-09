@@ -16,6 +16,17 @@ function clock(iso: string): string {
   return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
+// Nothing left in the period: a $0.00 day would read like a bug, so say the
+// week is spent instead (the server's budget-today line, same wording).
+const periodSpent = computed(() => props.today.periodRemainingUsd !== undefined && props.today.periodRemainingUsd <= 0);
+const periodSpentText = computed(() => {
+  const over = (props.today.periodOverUsd ?? 0) >= 0.005 ? ` (${usd(props.today.periodOverUsd ?? 0)} over)` : "";
+  const until = props.today.periodEndsAt
+    ? `, until ${new Date(props.today.periodEndsAt).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false })}`
+    : "";
+  return `This week's budget is spent${over}${until}. Agents run only budget-approved tasks; you can keep working.`;
+});
+
 const percentOf = (part: number, whole: number): number => (whole > 0 ? Math.min(100, (part / whole) * 100) : 0);
 
 const totalSpent = computed(() => props.today.agentSpentUsd + props.today.interactiveSpentUsd);
@@ -41,11 +52,12 @@ const nextFree = computed(() => {
         <span class="text-subtitle-1 font-weight-medium">Today</span>
         <span class="text-caption text-medium-emphasis">until {{ clock(today.endsAt) }} ({{ today.timeZone }})</span>
         <v-spacer />
-        <span class="text-body-2">
+        <span v-if="!periodSpent" class="text-body-2">
           {{ usd(totalSpent) }} <span class="text-medium-emphasis">of {{ usd(today.dayBudgetUsd) }} spent</span>
         </span>
       </div>
-      <div class="d-flex flex-wrap ga-6">
+      <div v-if="periodSpent" class="text-body-2">{{ periodSpentText }}</div>
+      <div v-else class="d-flex flex-wrap ga-6">
         <div style="min-width: 200px" class="flex-grow-1">
           <div class="text-caption text-medium-emphasis">Agents</div>
           <div class="text-h6">
@@ -80,7 +92,7 @@ const nextFree = computed(() => {
           </div>
         </div>
       </div>
-      <div v-if="today.projectShares?.length" class="mt-3">
+      <div v-if="!periodSpent && today.projectShares?.length" class="mt-3">
         <div class="text-caption text-medium-emphasis">Project shares</div>
         <div v-for="share in today.projectShares" :key="share.projectId" class="d-flex align-center ga-2 text-body-2">
           <span>{{ share.name }}</span>

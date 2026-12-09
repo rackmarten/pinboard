@@ -423,6 +423,13 @@ export interface DayPace {
   agentSpentUsd: number;
   interactiveReserveUsd: number;
   interactiveSpentUsd: number;
+  // What is left of the whole period right now (0 once it is spent), how far
+  // past the budget the spend is, and when the period ends. Today's budget is
+  // fixed at the start of the day, so it can still be above 0 on the day the
+  // period runs out.
+  periodRemainingUsd: number;
+  periodOverUsd: number;
+  periodEndsAt: Date;
 }
 
 export function computeDayPace(input: {
@@ -442,6 +449,7 @@ export function computeDayPace(input: {
   const start = window.startsAt.getTime();
   const dayMs = Math.max(0, window.endsAt.getTime() - start);
   const periodLeftMs = periodEndsAt.getTime() - start;
+  const periodSpentUsd = spentBeforeDayUsd + agentSpentUsd + interactiveSpentUsd;
   const remainingAtStart = Math.max(0, periodBudgetUsd - spentBeforeDayUsd);
   const dayBudgetUsd = periodLeftMs > 0 ? remainingAtStart * Math.min(1, dayMs / periodLeftMs) : 0;
   const agentShareUsd = dayBudgetUsd * (1 - input.interactiveSharePercent / 100);
@@ -456,6 +464,9 @@ export function computeDayPace(input: {
     agentSpentUsd,
     interactiveReserveUsd: dayBudgetUsd - agentShareUsd,
     interactiveSpentUsd,
+    periodRemainingUsd: Math.max(0, periodBudgetUsd - periodSpentUsd),
+    periodOverUsd: Math.max(0, periodSpentUsd - periodBudgetUsd),
+    periodEndsAt,
   };
   pace.agentAllowanceNowUsd = agentAllowanceAt(pace, now);
   return pace;
@@ -1112,6 +1123,11 @@ export interface PlanResult {
     agentSpentUsd: number;
     interactiveReserveUsd: number;
     interactiveSpentUsd: number;
+    // What is left of the whole period, how far over it the spend is, and when
+    // it ends; at 0 remaining the card says the week is spent.
+    periodRemainingUsd: number;
+    periodOverUsd: number;
+    periodEndsAt: string;
     // When agents may next start as far as today's budget goes; null when
     // it isn't what holds them back.
     nextFreeAt: string | null;
@@ -1421,6 +1437,9 @@ export async function getPlan(licenseId: number, now = new Date(), override = fa
       agentSpentUsd: today.agentSpentUsd,
       interactiveReserveUsd: today.interactiveReserveUsd,
       interactiveSpentUsd: today.interactiveSpentUsd,
+      periodRemainingUsd: today.periodRemainingUsd,
+      periodOverUsd: today.periodOverUsd,
+      periodEndsAt: today.periodEndsAt.toISOString(),
       nextFreeAt: dayPaceRefusal(today, ranked.length ? Math.min(...ranked.map((t) => estimate(t).costUsd)) : 0, now)?.waitUntil ?? null,
       projectShares: [...projectShares.values()]
         .map((share) => ({ ...share, shareSpent: projectShareSpent(share) }))

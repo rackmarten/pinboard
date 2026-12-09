@@ -27,12 +27,41 @@ after(async () => {
   await sql.end({ timeout: 0 });
 });
 
-const day = { dayBudgetUsd: 20, agentSpentUsd: 6.5, interactiveSpentUsd: 3.25, interactiveReserveUsd: 8 };
+const periodEndsAt = new Date("2026-12-12T00:00:00.000Z");
+const day = {
+  dayBudgetUsd: 20,
+  agentSpentUsd: 6.5,
+  interactiveSpentUsd: 3.25,
+  interactiveReserveUsd: 8,
+  periodRemainingUsd: 55,
+  periodOverUsd: 0,
+  periodEndsAt,
+};
+const spentDay = { dayBudgetUsd: 0, agentSpentUsd: 10.89, interactiveSpentUsd: 5.86, interactiveReserveUsd: 0, periodRemainingUsd: 0, periodOverUsd: 5.86, periodEndsAt };
 const project = { id: 1, slug: "mygame", name: "MyGame", spentUsd: 2.5, shareUsd: 2, shareSpent: true, acknowledged: false };
 
 test("todayLine is one sentence with the day's figures", () => {
   assert.equal(todayLine(day), "Today: $9.75 of $20.00 used (agents $6.50, you $3.25 of $8.00 reserve).");
-  assert.equal(todayLine(null), "Today: no budget period covers today.");
+});
+
+test("todayLine says the week is spent, with the overshoot and the reset in the local zone, instead of a $0.00 day", () => {
+  assert.equal(
+    todayLine(spentDay, "Europe/Bratislava"),
+    "This week's budget is spent ($5.86 over), until Sat 01:00. Agents run only budget-approved tasks; you can keep working.",
+  );
+  assert.equal(todayLine(spentDay, "UTC"), "This week's budget is spent ($5.86 over), until Sat 00:00. Agents run only budget-approved tasks; you can keep working.");
+  assert.equal(
+    todayLine({ ...spentDay, periodOverUsd: 0 }, "UTC"),
+    "This week's budget is spent, until Sat 00:00. Agents run only budget-approved tasks; you can keep working.",
+  );
+});
+
+test("todayLine says so when no period is set", () => {
+  assert.equal(todayLine(null), "No budget period is set. Agents run only budget-approved tasks; you can keep working.");
+});
+
+test("a spent week replaces the project sentence too", () => {
+  assert.equal(budgetTodayLine(spentDay, { ...project, shareSpent: false }), todayLine(spentDay));
 });
 
 test("the project sentence follows only while the share is spent and not acknowledged", () => {
@@ -235,6 +264,25 @@ describe("against a real database", { skip: adminUrl ? false : "PINBOARD_TEST_DA
     assert.doesNotMatch(acked.line, /MyGame/);
     const [{ count }] = await sql`SELECT count(*)::int AS count FROM project_budget_acks WHERE project_id = ${mygame}`;
     assert.equal(count, 2);
+  });
+
+  test("with the period spent, the line says so and no project's share reads as spent", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/plan/periods",
+      payload: { budgetUsd: 1, licenseId, startsAt: new Date(Date.now() - 3_600_000).toISOString(), endsAt: new Date(Date.now() + 86_400_000).toISOString() },
+    });
+    assert.equal(res.statusCode, 201, res.body);
+    const periodId = res.json().id as number;
+    await interactive("spent-1", 2);
+    try {
+      const spent = await budgetToday("sessionId=pr-1");
+      assert.match(spent.line, /^This week's budget is spent \(\$\d+\.\d\d over\), until \w{3} \d\d:\d\d\. Agents run only budget-approved tasks; you can keep working\.$/);
+      assert.doesNotMatch(spent.line, /MyGame|\$0\.00/);
+      assert.equal(spent.project.shareSpent, false);
+    } finally {
+      await sql`DELETE FROM budget_periods WHERE id = ${periodId}`;
+    }
   });
 
   test("POST /budget/ack for an unknown project is a 404", async () => {

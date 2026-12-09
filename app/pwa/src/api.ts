@@ -1053,6 +1053,11 @@ export interface PlanToday {
   agentSpentUsd: number;
   interactiveReserveUsd: number;
   interactiveSpentUsd: number;
+  // What is left of the whole period, how far over it the spend is, and when
+  // it ends; optional for a server that predates them.
+  periodRemainingUsd?: number;
+  periodOverUsd?: number;
+  periodEndsAt?: string;
   // When agents may next start as far as today's budget goes.
   nextFreeAt: string | null;
   // Every project with a daily share; optional for a server that predates it.
