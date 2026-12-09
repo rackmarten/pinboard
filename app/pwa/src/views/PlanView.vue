@@ -12,6 +12,7 @@ import { computed, onMounted, ref } from "vue";
 import { useBackClose } from "@rackmarten/ui-kit";
 import {
   createBudgetPeriod,
+  getGovernorStatus,
   getLicenses,
   getPlan,
   getPlannerSettings,
@@ -20,6 +21,7 @@ import {
   updateBudgetPeriod,
   updateLicense,
   updatePlannerSettings,
+  type GovernorStatus,
   type License,
   type Plan,
   type PlannerSettings,
@@ -27,7 +29,9 @@ import {
   type PlannedTask,
   type Project,
 } from "../api.js";
+import CalibrationCard from "../components/CalibrationCard.vue";
 import TodayCard from "../components/TodayCard.vue";
+import { impliedWeeklyBudgetHint } from "../calibration.js";
 import { usePolling } from "../composables/usePolling.js";
 
 // one plan per seat. Each license has its own budget period and its
@@ -38,6 +42,9 @@ const plans = ref<Record<number, Plan>>({});
 const licenses = ref<License[]>([]);
 const selectedLicenseId = ref<number | null>(null);
 const projects = ref<Project[]>([]);
+// The weekly/session % readings and the $ per 1% they imply (global, not per
+// seat). Failing to load it must not blank the plan, so it keeps its last value.
+const governor = ref<GovernorStatus | null>(null);
 const loading = ref(false);
 const error = ref<string | null>(null);
 
@@ -93,11 +100,13 @@ const multiSeat = computed(() => licenses.value.length > 1);
 async function load(): Promise<void> {
   error.value = null;
   try {
-    const [seats, projs] = await Promise.all([
+    const [seats, projs, gov] = await Promise.all([
       getLicenses(),
       projects.value.length ? Promise.resolve(projects.value) : getProjects(),
+      getGovernorStatus().catch(() => governor.value),
     ]);
     projects.value = projs;
+    governor.value = gov;
     const enabled = seats.filter((l) => l.enabled);
     licenses.value = enabled;
 
@@ -436,6 +445,10 @@ function waitText(reason: string | null, waitUntil: string): string {
               <div class="text-caption text-medium-emphasis">Budget left</div>
               <div class="text-h5">{{ usd(plan.period.remainingUsd) }}</div>
               <div class="text-caption text-medium-emphasis">of {{ usd(plan.period.budgetUsd) }}</div>
+              <div v-if="governor" class="text-caption text-medium-emphasis">
+                {{ impliedWeeklyBudgetHint(governor.week.impliedDollarsPerPercent) }}
+                <template v-if="multiSeat">Same for every seat.</template>
+              </div>
             </div>
             <div>
               <div class="text-caption text-medium-emphasis">Period ends</div>
@@ -473,6 +486,8 @@ function waitText(reason: string | null, waitUntil: string): string {
       </v-card>
 
       <TodayCard v-if="plan.today" :today="plan.today" />
+
+      <CalibrationCard :status="governor" @recorded="load" />
 
       <!-- The load signal: the thing that tells the operator to go file more
            tasks, which is the common case here rather than the exception. -->

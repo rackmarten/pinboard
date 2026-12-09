@@ -49,11 +49,11 @@ const navItems = computed<NavItem[]>(() => [
   { label: "Activity", icon: "mdi-timeline-clock-outline", to: "/activity" },
   // deployed vs pending per project, Deploy now, deploy history.
   { label: "Releases", icon: "mdi-rocket-launch-outline", to: "/releases" },
-  // the $-based work plan. Sits above Usage/Governor because it
-  // is the screen that answers "what happens next"; those two are history.
+  // the $-based work plan, including the weekly/session % calibration. Sits
+  // above Usage because it is the screen that answers "what happens next";
+  // Usage is history.
   { label: "Plan", icon: "mdi-calendar-clock-outline", to: "/plan" },
   { label: "Usage", icon: "mdi-currency-usd", to: "/usage" },
-  { label: "Governor", icon: "mdi-speedometer", to: "/governor" },
   // I12a: agent management + routing rules.
   { label: "Agents", icon: "mdi-account-cog-outline", to: "/agents" },
 ]);

@@ -791,7 +791,7 @@ export interface GovernorStatus {
   session: ScopeStatus;
   state: GovernorState;
   reserveFloorPercent: number;
-  thresholds: { overRatePercent: number; dangerPercent: number; criticalPercent: number; priorityGate: number };
+  thresholds: { overRatePercent: number; dangerPercent: number; criticalPercent: number };
   nextWeeklyResetAt: string;
   hoursUntilWeeklyReset: number;
   concurrency: {
@@ -804,49 +804,8 @@ export function getGovernorStatus(): Promise<GovernorStatus> {
   return api("/governor/status");
 }
 
-export function getObservations(scope?: Scope, limit = 20): Promise<Observation[]> {
-  const params = new URLSearchParams();
-  if (scope) params.set("scope", scope);
-  params.set("limit", String(limit));
-  return api(`/governor/observations?${params.toString()}`);
-}
-
 export function recordObservation(scope: Scope, percentRemaining: number, note?: string): Promise<Observation> {
   return api("/governor/observations", { method: "POST", body: JSON.stringify({ scope, percentRemaining, note }) });
-}
-
-// I16: $-to-% budget rate tracking - see app/src/governor.ts's BudgetRate.
-export interface BudgetRate {
-  id: number;
-  usdPerSessionPercent: number;
-  usdPerWeekPercent: number;
-  effectiveFrom: string;
-  note: string | null;
-  createdAt: string;
-}
-
-export function getBudgetRates(limit = 20): Promise<BudgetRate[]> {
-  return api(`/governor/rates?limit=${limit}`);
-}
-
-export function recordBudgetRate(
-  usdPerSessionPercent: number,
-  usdPerWeekPercent: number,
-  note?: string,
-): Promise<BudgetRate> {
-  return api("/governor/rates", { method: "POST", body: JSON.stringify({ usdPerSessionPercent, usdPerWeekPercent, note }) });
-}
-
-// plain date+rate log of every rate change, for charting drift.
-export interface BudgetRateHistoryEntry {
-  id: number;
-  usdPerSessionPercent: number;
-  usdPerWeekPercent: number;
-  recordedAt: string;
-}
-
-export function getBudgetRateHistory(limit = 50): Promise<BudgetRateHistoryEntry[]> {
-  return api(`/governor/rate-history?limit=${limit}`);
 }
 
 // PLAN.md's I8: planning chat passthrough - foreman polls for
