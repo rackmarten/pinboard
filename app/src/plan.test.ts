@@ -697,3 +697,67 @@ test("validateRecurrencePatch: blank is null, enabling needs an amount, clearing
     recurrenceBudgetUsd: null,
   });
 });
+
+test("a budget-approved task runs past an exhausted period and a spent session window", () => {
+  for (const gate of [{ periodRemainingUsd: 0 }, { sessionRemainingUsd: 0 }, { periodConfigured: false }]) {
+    const result = startableNow({
+      ...startDefaults,
+      ...gate,
+      ranked: [task({ id: 1, priority: 9 }), task({ id: 2, priority: 5, budgetApproved: true })],
+      estimate: () => ({ costUsd: 3, basis: "global-mean" as const }),
+    });
+    assert.deepEqual(result.tasks.map((t) => t.taskId), [2], JSON.stringify(gate));
+    assert.equal(result.reason, null);
+  }
+});
+
+test("without a budget-approved task an exhausted period still refuses", () => {
+  const result = startableNow({ ...startDefaults, periodRemainingUsd: 0, ranked: [task({ id: 1 })] });
+  assert.deepEqual(result.tasks, []);
+  assert.match(result.reason ?? "", /period budget is exhausted/);
+});
+
+test("a budget-approved task does not pass a 5h limit Claude itself reported", () => {
+  const result = startableNow({
+    ...startDefaults,
+    sessionRemainingUsd: 0,
+    sessionLimitReported: true,
+    ranked: [task({ id: 2, budgetApproved: true })],
+  });
+  assert.deepEqual(result.tasks, []);
+  assert.match(result.reason ?? "", /Claude reported/);
+});
+
+test("a budget-approved task is not refused for costing more than what is left", () => {
+  const result = startableNow({
+    ...startDefaults,
+    periodRemainingUsd: 2,
+    ranked: [task({ id: 1 }), task({ id: 2, budgetApproved: true })],
+    estimate: () => ({ costUsd: 5, basis: "global-mean" as const }),
+  });
+  assert.deepEqual(result.tasks.map((t) => t.taskId), [2]);
+});
+
+test("a reported 5h limit stops a budget-approved task even after the period gate let it through", () => {
+  const result = startableNow({
+    ...startDefaults,
+    periodRemainingUsd: 0,
+    sessionRemainingUsd: 0,
+    sessionLimitReported: true,
+    ranked: [task({ id: 2, budgetApproved: true })],
+  });
+  assert.deepEqual(result.tasks, []);
+  assert.match(result.reason ?? "", /Claude reported/);
+});
+
+test("concurrency still limits budget-approved tasks", () => {
+  const result = startableNow({
+    ...startDefaults,
+    periodRemainingUsd: 0,
+    concurrency: 1,
+    running: [{ taskId: 9 }],
+    ranked: [task({ id: 2, budgetApproved: true })],
+  });
+  assert.deepEqual(result.tasks, []);
+  assert.match(result.reason ?? "", /concurrency limit/);
+});
