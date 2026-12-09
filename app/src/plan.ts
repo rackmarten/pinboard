@@ -72,7 +72,14 @@ export interface RunnableTask {
   autonomyLevel: number | null;
   estimatedEffort: number | null;
   createdAt: string;
+  // Labelled `budget-approved`: the operator approved running it past the
+  // budget (see startableNow).
+  budgetApproved?: boolean;
 }
+
+// The operator's per-task "run it even though the budget is spent", set from
+// a coordinator session with `work task label <id> add budget-approved`.
+export const BUDGET_APPROVED_LABEL = "budget-approved";
 
 // The same ordering and eligibility foreman's rankRunnableTasks applies, so
 // the plan predicts what the dispatcher will actually do rather than a
@@ -346,10 +353,12 @@ export function startableNow(input: {
   seatConcurrency?: number;
   seatRunning?: number;
   // the operator's explicit "run it anyway". Skips the *budget*
-  // gates (period and session window) only. Concurrency is never bypassable:
-  // it stops the system running more paid agents at once than the operator
-  // allowed, whereas overspending is a decision the operator is entitled to
-  // make.
+  // gates (period and session window) only. Concurrency is never
+  // bypassable: it stops the system running more paid agents at once than
+  // the operator allowed, whereas overspending is a decision the operator is
+  // entitled to make. A task with budgetApproved gets the same treatment on
+  // its own, except past a 5h limit Claude itself reported: that one is
+  // real, and a run would only fail against it.
   override?: boolean;
 }): StartableResult {
   const {
@@ -367,24 +376,39 @@ export function startableNow(input: {
     override = false,
   } = input;
 
+  // When a budget gate refuses, budget-approved tasks still go ahead; the
+  // refusal stands only when none is queued.
+  const approved = ranked.filter((t) => t.budgetApproved);
+  let candidates = ranked;
+  const budgetRefusal = (refusal: StartableResult): StartableResult | null => {
+    if (approved.length === 0) return refusal;
+    candidates = approved;
+    return null;
+  };
+
   if (!periodConfigured && !override) {
-    return { tasks: [], waitUntil: null, reason: "no budget period covers right now - set one to plan or run anything" };
+    const refused = budgetRefusal({ tasks: [], waitUntil: null, reason: "no budget period covers right now - set one to plan or run anything" });
+    if (refused) return refused;
   }
   if (periodRemainingUsd <= 0 && !override) {
-    return { tasks: [], waitUntil: null, reason: "period budget is exhausted - raise it or wait for the next period" };
+    const refused = budgetRefusal({ tasks: [], waitUntil: null, reason: "period budget is exhausted - raise it or wait for the next period" });
+    if (refused) return refused;
   }
   // Before the concurrency check: a spent window is the fact that matters
   // even when the seat is also full. Checked after, a seat whose only slot is
   // held by the run that hit the limit read "concurrency limit reached" and
   // the plan never showed the wait.
   if (sessionRemainingUsd <= 0 && !override) {
-    return {
+    const refusal: StartableResult = {
       tasks: [],
       waitUntil: sessionResetsAt ? sessionResetsAt.toISOString() : null,
       reason: sessionLimitReported
         ? "Claude reported the 5h session limit - waiting for the window it named to reset"
         : "session window budget is spent - waiting for the window to expire",
     };
+    if (sessionLimitReported) return refusal;
+    const refused = budgetRefusal(refusal);
+    if (refused) return refused;
   }
   const globalFree = concurrency - running.length;
   const seatFree = seatConcurrency - seatRunning;
@@ -415,10 +439,10 @@ export function startableNow(input: {
   // plan status`.
   let sawTooExpensive = false;
 
-  for (const task of ranked) {
+  for (const task of candidates) {
     if (taken.length >= slotsFree) break;
     const { costUsd, basis } = estimate(task);
-    if (costUsd > budget) {
+    if (costUsd > budget && !task.budgetApproved) {
       sawTooExpensive = true;
       continue;
     }
@@ -432,7 +456,7 @@ export function startableNow(input: {
       estimateBasis: basis,
       running: false,
     });
-    budget -= costUsd;
+    if (!task.budgetApproved) budget -= costUsd;
   }
 
   if (taken.length === 0) {
@@ -442,7 +466,7 @@ export function startableNow(input: {
     // fit. This string ends up in foreman's dispatch log, so the distinction
     // is worth keeping.
     const reason =
-      ranked.length === 0
+      candidates.length === 0
         ? "nothing runnable in the queue"
         : sawTooExpensive
           ? "no runnable task fits the remaining budget"
@@ -707,7 +731,7 @@ async function loadPlannerInputs(licenseId: number, now: Date) {
   const periodStart = period ? new Date(period.startsAt) : now;
   const periodEnd = period ? new Date(period.endsAt) : now;
 
-  const [spentUsd, events, reportedResetAt, blocked, queuedRows, executingActors, historyRows] = await Promise.all([
+  const [spentUsd, events, reportedResetAt, blocked, queuedRows, executingActors, historyRows, approvedRows] = await Promise.all([
     period ? sumUsageBetween(periodStart, now, licenseId) : Promise.resolve(0),
     recentCostEvents(sessionSince, licenseId),
     liveSessionLimitReset(licenseId, now, sessionResetAt),
@@ -751,7 +775,12 @@ async function loadPlannerInputs(licenseId: number, now: Date) {
       join tasks t on t.id = h.task_id
       where h.cost_usd is not null
     `,
+    sql<{ task_id: number }[]>`
+      select tl.task_id from task_labels tl join labels l on l.id = tl.label_id
+      where l.name = ${BUDGET_APPROVED_LABEL}
+    `,
   ]);
+  const approvedIds = new Set(approvedRows.map((r) => r.task_id));
 
   const toRunnable = (row: typeof tasks.$inferSelect): RunnableTask => ({
     id: row.id,
@@ -764,6 +793,7 @@ async function loadPlannerInputs(licenseId: number, now: Date) {
     autonomyLevel: row.autonomyLevel,
     estimatedEffort: row.estimatedEffort,
     createdAt: toIso(row.createdAt),
+    budgetApproved: approvedIds.has(row.id),
   });
 
   // in_progress covers a person working a task by hand, a status set by hand

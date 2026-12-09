@@ -8,6 +8,12 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
 ## [Unreleased]
 
 ### Added
+- A `budget-approved` label lets a queued task run past the budget: when
+  the period is spent or unset, or the session window's $ is used up, the
+  dispatcher still starts `budget-approved` tasks (and nothing else), and
+  their estimate isn't held against what is left. A 5h limit Claude itself
+  reported still stops them. Set it with `work task label <id> add
+  budget-approved` when something has to be finished.
 - `POST /session-links` takes a `cwd` without `taskIds` (a session-start
   hook) and attributes the session to a project: a path segment equal,
   case-insensitively, to a project's slug or the repo name of its
