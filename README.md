@@ -248,7 +248,7 @@ the root. Old root API calls are no longer aliased.
 | `PATCH /plan/periods/:id` | Update a period's budget, dates or note |
 | `GET /settings/planner` / `PUT /settings/planner` | Session window budget, cold-start task cost, the global concurrency limit, `useEffortScaling` (default `true`), `interactiveSharePercent` (share of each day's budget kept for interactive sessions, default `40`) and `burstPercent` (how far agents may run ahead of an even daily pace, in percent of the day budget, default `10`); both percents are integers 0-100, editable in the Plan screen's settings. Other unset fields fall back to the `GOVERNOR_*` env defaults |
 | `POST /tasks/:id/labels` / `DELETE /tasks/:id/labels/:labelId` | Assign / remove a label |
-| `GET /budget/today?sessionId=&cwd=&licenseId=&linuxUser=` | Today's budget for a session-start hook: `{line, project}`. `line` is one sentence, `Today: $X of $Y used (agents $A, you $B of $R reserve).`, followed by a sentence about the session's project while its daily share is spent and not acknowledged today. `project` is `{id, slug, name, spentUsd, shareUsd, shareSpent, acknowledged}` (`shareUsd` null without a share) or `null`: the project the `cwd` resolves to (same matching as `POST /session-links`), else the one the session id was attributed to earlier. The license is `licenseId`, else the one running as `linuxUser` (unknown: 400), else the default |
+| `GET /budget/today?sessionId=&cwd=&licenseId=&linuxUser=` | Today's budget for a session-start hook: `{line, project}`. `line` is one sentence, `Today: $X of $Y used (agents $A, you $B of $R reserve).`, followed by a sentence about the session's project while its daily share is spent and not acknowledged today. With nothing left in the period, or no period set, `line` says so instead of a `$0.00` day (`This week's budget is spent ($X over), until Sat 01:00. Agents run only budget-approved tasks; you can keep working.`, the reset in the plan's time zone) and `shareSpent` stays false for every project. `project` is `{id, slug, name, spentUsd, shareUsd, shareSpent, acknowledged}` (`shareUsd` null without a share) or `null`: the project the `cwd` resolves to (same matching as `POST /session-links`), else the one the session id was attributed to earlier. The license is `licenseId`, else the one running as `linuxUser` (unknown: 400), else the default |
 | `POST /budget/ack` | `{projectId}`: the operator saw that project's spent share; `GET /budget/today` leaves its sentence out for the rest of the local day. Idempotent; returns `{projectId, day}`, 404 for an unknown project |
 
 #### Daily budget and agent pace
@@ -290,7 +290,8 @@ reaches the share, its queued tasks wait until midnight with the reason
 `<Project> daily share spent, runs tomorrow`, and the rest of the queue
 carries on. A `budget-approved` task skips the share as it skips the other
 budget gates. The Plan screen's Today card lists every project with a share
-and its spend; both fields are edited on the project page.
+and its spend; once the period is spent it shows the spent-week sentence
+instead. Both fields are edited on the project page.
 
 `estimatedEffort` is constrained to `1, 2, 3, 5, 8, 13` (a story-point-like
 AI effort scale, not engineering time) - the I0 spike found an

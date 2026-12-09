@@ -29,8 +29,28 @@ export interface BudgetToday {
 
 const usd = (value: number) => `$${value.toFixed(2)}`;
 
-export function todayLine(today: Pick<DayPace, "dayBudgetUsd" | "agentSpentUsd" | "interactiveSpentUsd" | "interactiveReserveUsd"> | null): string {
-  if (!today) return "Today: no budget period covers today.";
+type TodayLineInput = Pick<
+  DayPace,
+  "dayBudgetUsd" | "agentSpentUsd" | "interactiveSpentUsd" | "interactiveReserveUsd" | "periodRemainingUsd" | "periodOverUsd" | "periodEndsAt"
+>;
+
+// "Sat 01:00" in the given zone.
+function weekdayClock(at: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("weekday")} ${get("hour")}:${get("minute")}`;
+}
+
+const AGENTS_NOTE = "Agents run only budget-approved tasks; you can keep working.";
+
+// With no period, or nothing left in it, a $0.00 day would read like a bug, so
+// say the week is spent instead.
+export function todayLine(today: TodayLineInput | null, timeZone: string = config.governor.dayTimeZone): string {
+  if (!today) return `No budget period is set. ${AGENTS_NOTE}`;
+  if (today.periodRemainingUsd <= 0) {
+    const over = today.periodOverUsd >= 0.005 ? ` (${usd(today.periodOverUsd)} over)` : "";
+    return `This week's budget is spent${over}, until ${weekdayClock(today.periodEndsAt, timeZone)}. ${AGENTS_NOTE}`;
+  }
   const used = today.agentSpentUsd + today.interactiveSpentUsd;
   return `Today: ${usd(used)} of ${usd(today.dayBudgetUsd)} used (agents ${usd(today.agentSpentUsd)}, you ${usd(today.interactiveSpentUsd)} of ${usd(today.interactiveReserveUsd)} reserve).`;
 }
@@ -78,6 +98,9 @@ export async function getBudgetToday(input: { licenseId: number; sessionId?: str
   }
   const row = projectId === null ? undefined : day.projects.find((p) => p.id === projectId);
   if (!row) return { line: todayLine(day.today), project: null };
+  // With the period spent the day budget is $0 and every share reads as spent;
+  // the spent-week line already says so, so don't prompt per project.
+  const periodSpent = day.today !== null && day.today.periodRemainingUsd <= 0;
 
   const share = day.projectShares.get(row.id);
   const [ack] = await db
@@ -90,7 +113,7 @@ export async function getBudgetToday(input: { licenseId: number; sessionId?: str
     name: row.name,
     spentUsd: day.spentByProject.get(row.id) ?? 0,
     shareUsd: share?.shareUsd ?? null,
-    shareSpent: projectShareSpent(share),
+    shareSpent: !periodSpent && projectShareSpent(share),
     acknowledged: ack !== undefined,
   };
   return { line: budgetTodayLine(day.today, project), project };

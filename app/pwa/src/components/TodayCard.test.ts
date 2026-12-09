@@ -63,6 +63,24 @@ describe("TodayCard", () => {
     expect(await render(today)).not.toContain("Project shares");
   });
 
+  it("says the week is spent instead of showing a $0.00 day", async () => {
+    const html = await render({
+      ...today,
+      dayBudgetUsd: 0,
+      agentShareUsd: 0,
+      interactiveReserveUsd: 0,
+      periodRemainingUsd: 0,
+      periodOverUsd: 5.86,
+      periodEndsAt: "2026-12-12T00:00:00.000Z",
+      projectShares: [{ projectId: 1, name: "MyGame", spentUsd: 0, shareUsd: 0, shareSpent: true }],
+    });
+    expect(html).toContain("This week&#39;s budget is spent ($5.86 over), until");
+    expect(html).toContain("Agents run only budget-approved tasks; you can keep working.");
+    expect(html).not.toContain("$0.00");
+    expect(html).not.toContain("Project shares");
+    expect(await render({ ...today, periodRemainingUsd: 50, periodOverUsd: 0, periodEndsAt: today.endsAt })).not.toContain("is spent");
+  });
+
   it("flags interactive spend past its reserve", async () => {
     const html = await render({ ...today, interactiveSpentUsd: 45 });
     expect(html).toContain("over the reserve");
