@@ -260,6 +260,10 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
   The published image alone drops them uncopied.
 
 ### Fixed
+- The budget day and the times in the budget line used the server's zone
+  (often UTC) when `PUSH_TIME_ZONE` was unset, so the day started at the
+  wrong local hour. They now share push's default, `Europe/Bratislava`; an
+  unknown zone still falls back to the server's, with a warning.
 - The readiness lint missed open-question markers written as list items,
   quotes or bold (`- TBD: ...`, `1. Decide whether ...`,
   `- [ ] Open question: ...`, `**TBD**:`), so those tasks queued. It now

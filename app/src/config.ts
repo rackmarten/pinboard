@@ -4,6 +4,10 @@ function required(name: string): string {
   return value;
 }
 
+// The operator's zone when PUSH_TIME_ZONE is unset: push quiet hours and the
+// budget day both use it (the container itself usually runs in UTC).
+export const DEFAULT_TIME_ZONE = "Europe/Bratislava";
+
 export const config = {
   port: Number(process.env.PORT ?? 8095),
   databaseUrl: required("DATABASE_URL"),
@@ -31,7 +35,7 @@ export const config = {
     quietStart: Number(process.env.PUSH_QUIET_START ?? 1),
     quietEnd: Number(process.env.PUSH_QUIET_END ?? 9),
     digestAt: Number(process.env.PUSH_DIGEST_AT ?? 9),
-    timeZone: process.env.PUSH_TIME_ZONE ?? "Europe/Bratislava",
+    timeZone: process.env.PUSH_TIME_ZONE || DEFAULT_TIME_ZONE,
   },
   // Where a tapped phone notification opens.
   publicUrl: process.env.PINBOARD_PUBLIC_URL ?? "http://localhost:8095",
@@ -55,8 +59,8 @@ export const config = {
     resetDayOfWeek: Number(process.env.GOVERNOR_RESET_DAY_OF_WEEK ?? 5),
     resetHour: Number(process.env.GOVERNOR_RESET_HOUR ?? 16),
     // The zone whose midnight starts the planner's budget day (plan.ts's
-    // computeDayPace): the operator's own, PUSH_TIME_ZONE, else the server's.
-    dayTimeZone: dayTimeZone(process.env.PUSH_TIME_ZONE),
+    // computeDayPace): PUSH_TIME_ZONE, else the same default push uses.
+    dayTimeZone: resolveDayTimeZone(process.env.PUSH_TIME_ZONE),
     // $-based planner defaults, overridable per-install from the
     // Plan screen (app_settings) - see settings.ts's getPlannerSettings.
     // sessionBudgetUsd is the operator's own reading of what one 5h window is
@@ -95,13 +99,13 @@ export const config = {
 
 // A zone Intl doesn't know would make every plan read throw, stopping
 // dispatch, so a bad PUSH_TIME_ZONE falls back to the server's zone.
-function dayTimeZone(configured: string | undefined): string {
-  const server = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  if (!configured) return server;
+export function resolveDayTimeZone(configured: string | undefined): string {
+  if (!configured) return DEFAULT_TIME_ZONE;
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: configured });
     return configured;
   } catch {
+    const server = Intl.DateTimeFormat().resolvedOptions().timeZone;
     console.warn(`PUSH_TIME_ZONE "${configured}" is not a known time zone; the budget day uses ${server}`);
     return server;
   }

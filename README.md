@@ -135,7 +135,7 @@ runs past it.
 | `PINBOARD_PUBLIC_URL` | `http://localhost:8095` | Base URL that notification links open |
 | `PINBOARD_SQL_DIR`, `PINBOARD_BACKUP_DIR` | named volumes | Host paths for the database and dumps |
 | `BACKUP_RETENTION_DAYS`, `BACKUP_KEEP_MIN` | `7`, `3` | Dump retention |
-| `PUSH_TIME_ZONE` | the server's zone | Your time zone (e.g. `Europe/Berlin`). Its midnight starts the planner's budget day, and push quiet hours are counted in it (push alone falls back to `Europe/Bratislava`) |
+| `PUSH_TIME_ZONE` | `Europe/Bratislava` | Your time zone (e.g. `Europe/Berlin`). Its midnight starts the planner's budget day, and push quiet hours are counted in it. An unknown zone makes the budget day use the server's zone instead, with a warning in the log |
 
 Optional integrations, each off until its variables are set (startup logs one
 `mail:`, `push:`, `root grants:` and `usage tracking:` line saying which are on):
@@ -254,7 +254,7 @@ the root. Old root API calls are no longer aliased.
 #### Daily budget and agent pace
 
 The period budget is spread over its days. Each local day (midnight to
-midnight in `PUSH_TIME_ZONE`, else the server's zone) gets what was left of
+midnight in `PUSH_TIME_ZONE`, default `Europe/Bratislava`) gets what was left of
 the period when the day began, divided by the days left, so a day that
 underspends leaves more for the rest. A day the period starts or ends in
 counts as its fraction (the period's last day gets all that is left). The
