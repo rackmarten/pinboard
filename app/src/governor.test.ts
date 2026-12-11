@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { config } from "./config.js";
-import { cycleStartFor, deriveState, estimatePercent, nextWeeklyReset, worstState } from "./governor.js";
+import { cycleStartFor, deriveState, estimatePercent, impliedSpan, nextWeeklyReset, worstState } from "./governor.js";
 
 test("deriveState is unconfigured with no observation", () => {
   assert.equal(deriveState(null), "unconfigured");
@@ -65,4 +65,40 @@ test("estimatePercent converts cost to a %-of-window using a $-per-% rate", () =
   assert.equal(estimatePercent(10, 2), 5);
   assert.equal(estimatePercent(10, null), null);
   assert.equal(estimatePercent(10, 0), null);
+});
+
+describe("impliedSpan", () => {
+  const cycleStart = new Date("2026-12-04T16:00:00Z");
+  const at = (iso: string, percentRemaining: number) => ({ observedAt: iso, percentRemaining });
+
+  test("readings from different cycles give no pair", () => {
+    // one reading in the current cycle is needed, a reading before it must not stand in
+    assert.equal(impliedSpan([at("2026-12-03T10:00:00Z", 15), at("2026-09-14T10:00:00Z", 60)], cycleStart), null);
+  });
+
+  test("a lone same-cycle reading spans the cycle start to the reading", () => {
+    const span = impliedSpan([at("2026-12-10T10:00:00Z", 15), at("2026-09-14T10:00:00Z", 60)], cycleStart);
+    assert.ok(span);
+    assert.equal(span.from.getTime(), cycleStart.getTime());
+    assert.equal(span.to.toISOString(), "2026-12-10T10:00:00.000Z");
+    assert.equal(span.percentUsed, 85);
+  });
+
+  test("the latest same-cycle reading wins over an earlier one", () => {
+    const span = impliedSpan([at("2026-12-10T10:00:00Z", 5), at("2026-12-07T10:00:00Z", 60)], cycleStart);
+    assert.equal(span?.percentUsed, 95);
+    assert.equal(span?.from.getTime(), cycleStart.getTime());
+  });
+
+  test("a full-allowance reading has nothing used to divide by", () => {
+    assert.equal(impliedSpan([at("2026-12-10T10:00:00Z", 100)], cycleStart), null);
+  });
+
+  test("without a cycle boundary the two latest readings are paired when the percent dropped", () => {
+    const span = impliedSpan([at("2026-12-10T12:00:00Z", 40), at("2026-12-10T10:00:00Z", 70)], null);
+    assert.equal(span?.percentUsed, 30);
+    assert.equal(span?.from.toISOString(), "2026-12-10T10:00:00.000Z");
+    assert.equal(impliedSpan([at("2026-12-10T12:00:00Z", 90), at("2026-12-10T10:00:00Z", 70)], null), null);
+    assert.equal(impliedSpan([at("2026-12-10T12:00:00Z", 90)], null), null);
+  });
 });

@@ -260,6 +260,14 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
   The published image alone drops them uncopied.
 
 ### Fixed
+- The implied weekly budget on the Plan screen paired the two most recent
+  weekly readings whatever their age, so readings weeks apart (spanning
+  several resets) made the $ per 1% far too high. It now uses the latest
+  reading of the current weekly cycle and the spend from the cycle start to
+  that reading, and is hidden until a reading is recorded after each reset.
+- `GET /governor/observations` ignored its `source` filter and returned
+  derived rows when asked for manual ones. It now honours `source=manual` or
+  `source=derived`, and rejects other values with 400.
 - The budget day and the times in the budget line used the server's zone
   (often UTC) when `PUSH_TIME_ZONE` was unset, so the day started at the
   wrong local hour. They now share push's default, `Europe/Bratislava`; an

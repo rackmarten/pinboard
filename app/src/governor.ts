@@ -300,14 +300,41 @@ export async function deriveObservationFromUsage(scope: Scope): Promise<Observat
   return recordObservation(scope, percentRemaining, undefined, "derived");
 }
 
+// The span of spend and the allowance percent it used up, for the implied
+// $ per 1%. `readings` are manual readings, newest first. With a cycle
+// boundary (the week scope) only readings since the current cycle's start
+// count: the latest one gives spend from the cycle start to that reading over
+// (100 - percentRemaining), the allowance having been full at the reset (so
+// a 100% reading gives nothing, and no earlier same-cycle reading can add a
+// usable pair). Readings from before the cycle start are never used, a span
+// across resets would cover many allowances.
+// Without a cycle boundary (the rolling session window) the two latest
+// readings are paired when the percent dropped between them.
+export function impliedSpan(
+  readings: Pick<Observation, "percentRemaining" | "observedAt">[],
+  cycleStart: Date | null,
+): { from: Date; to: Date; percentUsed: number } | null {
+  if (!cycleStart) {
+    const [latest, prior] = readings;
+    if (!latest || !prior || prior.percentRemaining <= latest.percentRemaining) return null;
+    return {
+      from: new Date(prior.observedAt),
+      to: new Date(latest.observedAt),
+      percentUsed: prior.percentRemaining - latest.percentRemaining,
+    };
+  }
+  const latest = readings.find((r) => new Date(r.observedAt) >= cycleStart);
+  if (!latest) return null;
+  const used = 100 - latest.percentRemaining;
+  return used > 0 ? { from: cycleStart, to: new Date(latest.observedAt), percentUsed: used } : null;
+}
+
 async function scopeStatus(scope: Scope): Promise<ScopeStatus> {
   const latest = await effectiveObservation(scope);
   // impliedDollarsPerPercent is a real-world cross-check, so it's derived
-  // from two actual manual readings only - mixing in "derived" entries here
+  // from actual manual readings only - mixing in "derived" entries here
   // would be circular, since those are themselves computed from the rate.
-  const [latestManual, priorManual] = await listObservations(scope, 2, "manual");
-  const impliedBasis = latestManual ?? null;
-  const prior = priorManual ?? null;
+  const manualReadings = await listObservations(scope, 20, "manual");
 
   const availablePercent = latest ? Math.max(0, latest.percentRemaining - config.governor.reserveFloorPercent) : null;
   const costSinceObservationUsd = latest ? await sumCostSince(new Date(latest.observedAt)) : null;
@@ -317,15 +344,13 @@ async function scopeStatus(scope: Scope): Promise<ScopeStatus> {
     costSinceObservationUsd !== null ? estimatePercent(costSinceObservationUsd, usdPerPercent) : null;
 
   // Informational only, not used for gating - see the schema.ts note on why
-  // interpolation isn't load-bearing. Only computable when the percent
-  // actually dropped between the two most recent same-scope manual entries
-  // (a rise means the window reset in between, which makes the ratio
-  // meaningless).
+  // interpolation isn't load-bearing. See impliedSpan for which readings
+  // are paired (never across a reset).
   let impliedDollarsPerPercent: number | null = null;
-  if (impliedBasis && prior && prior.percentRemaining > impliedBasis.percentRemaining) {
-    const cost = await sumCostBetween(new Date(prior.observedAt), new Date(impliedBasis.observedAt));
-    const percentDrop = prior.percentRemaining - impliedBasis.percentRemaining;
-    impliedDollarsPerPercent = percentDrop > 0 ? cost / percentDrop : null;
+  const span = impliedSpan(manualReadings, cycleStartFor(scope));
+  if (span) {
+    const cost = await sumCostBetween(span.from, span.to);
+    impliedDollarsPerPercent = cost / span.percentUsed;
   }
 
   return {

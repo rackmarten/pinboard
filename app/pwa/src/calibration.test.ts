@@ -20,7 +20,7 @@ describe("formatDollarsPerPercent", () => {
     expect(formatDollarsPerPercent(0.8)).toBe("~$0.80 per 1%");
   });
 
-  it("says so when the last two readings give no ratio", () => {
+  it("says so when no reading this cycle gives a ratio", () => {
     expect(formatDollarsPerPercent(null)).toBe("not enough readings yet");
   });
 });
@@ -31,7 +31,7 @@ describe("impliedWeeklyBudgetHint", () => {
   });
 
   it("asks for readings when there is no ratio", () => {
-    expect(impliedWeeklyBudgetHint(null)).toContain("Record two weekly readings");
+    expect(impliedWeeklyBudgetHint(null)).toContain("Record a weekly reading this cycle");
   });
 });
 

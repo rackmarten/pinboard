@@ -111,6 +111,7 @@ import {
   validatePercent,
   validateRate,
   validateScope,
+  type ObservationSource,
   type Scope,
 } from "./governor.js";
 
@@ -1993,14 +1994,15 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.get("/governor/observations", async (req) => {
-    const q = req.query as { scope?: string; limit?: string };
+    const q = req.query as { scope?: string; limit?: string; source?: string };
     let scope: Scope | undefined;
     try {
       scope = q.scope ? validateScope(q.scope) : undefined;
     } catch (err) {
       throw badRequest(err instanceof Error ? err.message : String(err));
     }
-    return listObservations(scope, q.limit ? Number(q.limit) : undefined);
+    if (q.source && q.source !== "manual" && q.source !== "derived") throw badRequest("source must be 'manual' or 'derived'");
+    return listObservations(scope, q.limit ? Number(q.limit) : undefined, q.source as ObservationSource | undefined);
   });
 
   app.get("/governor/status", async () => getGovernorStatus());

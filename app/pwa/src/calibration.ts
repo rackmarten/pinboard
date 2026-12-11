@@ -1,7 +1,7 @@
 // The calibration block on the Plan screen: what Claude's own % reading
 // implies about the dollar budget. The server derives the $ per 1% from the
-// last two manual readings of a scope (governor.ts's scopeStatus); this turns
-// it into the figures and hints the screen shows.
+// latest manual reading of the current cycle (governor.ts's scopeStatus); this
+// turns it into the figures and hints the screen shows.
 
 // A week is 100% of the allowance, so the implied weekly budget is the $ per
 // 1% times 100. Null when there is no usable ratio yet.
@@ -17,7 +17,7 @@ export function formatDollarsPerPercent(dollarsPerPercent: number | null): strin
 // The hint shown next to the period budget.
 export function impliedWeeklyBudgetHint(dollarsPerPercent: number | null): string {
   const weekly = impliedWeeklyBudgetUsd(dollarsPerPercent);
-  if (weekly === null) return "Record two weekly readings to see the implied weekly budget ($/% × 100).";
+  if (weekly === null) return "Record a weekly reading this cycle to see the implied weekly budget ($/% × 100).";
   return `Implied weekly budget ~$${weekly.toFixed(0)} ($${(dollarsPerPercent as number).toFixed(2)}/% × 100).`;
 }
 
