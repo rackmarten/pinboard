@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildDigestText, currentWeeklyResetStart, type DigestData } from "./usage.js";
+import { buildDigestText, currentWeeklyResetStart, weeklyResetStart, type DigestData } from "./usage.js";
 
 test("currentWeeklyResetStart finds the most recent occurrence before now", () => {
   // Wed 2026-09-16 10:00, reset is Friday 16:00 -> most recent is the
@@ -24,6 +24,13 @@ test("currentWeeklyResetStart rolls back a full week when today's reset hasn't h
   const now = new Date(2026, 8, 11, 10, 0, 0);
   const start = currentWeeklyResetStart(now, 5, 16);
   assert.equal(start.toDateString(), new Date(2026, 8, 4).toDateString());
+});
+
+test("weeklyResetStart uses the covering period's start, else the configured day/hour", () => {
+  const now = new Date(2026, 8, 16, 10, 0, 0);
+  const period = { startsAt: new Date(2026, 8, 12, 14, 0, 0), endsAt: new Date(2026, 8, 19, 14, 0, 0) };
+  assert.equal(weeklyResetStart(now, period, 5, 16).getTime(), period.startsAt.getTime());
+  assert.equal(weeklyResetStart(now, null, 5, 16).getTime(), currentWeeklyResetStart(now, 5, 16).getTime());
 });
 
 function digest(overrides: Partial<DigestData> = {}): DigestData {

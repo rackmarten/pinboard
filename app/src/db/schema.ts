@@ -750,8 +750,8 @@ export const pullRequests = pgTable("pull_requests", {
 // singleton row (id always 1) holding the operator's own weekly
 // usage-reset point, so usage.ts's "since reset" rollups can match a real
 // plan allowance reset instead of a fixed Mon-00:00 calendar week. Nullable
-// columns fall back to config.governor's env-var defaults (already Friday
-// 16:00) when this row doesn't exist yet or a column was never set - see
+// columns fall back to config.governor's env-var defaults (Friday
+// 14:00) when this row doesn't exist yet or a column was never set - see
 // settings.ts's getWeeklyResetSetting. Deliberately separate from
 // config.governor.resetDayOfWeek/resetHour (which stays as the deploy-time
 // default and still drives the governor's own gating) rather than replacing

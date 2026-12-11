@@ -54,10 +54,12 @@ export const config = {
     overRateThresholdPercent: Number(process.env.GOVERNOR_OVER_RATE_THRESHOLD_PERCENT ?? 25),
     dangerThresholdPercent: Number(process.env.GOVERNOR_DANGER_THRESHOLD_PERCENT ?? 10),
     criticalThresholdPercent: Number(process.env.GOVERNOR_CRITICAL_THRESHOLD_PERCENT ?? 0),
-    // Weekly reset day/hour (0=Sunday, server-local time) - the operator has
-    // observed this as Friday 16:00; adjust here if that turns out wrong.
+    // Fallback weekly reset day/hour (0=Sunday, server-local time, so UTC on a
+    // server running in UTC): Friday 14:00 UTC, when Claude's weekly allowance
+    // resets. Only used while no budget period covers now; with one, the
+    // weekly cycle follows the period's start and end.
     resetDayOfWeek: Number(process.env.GOVERNOR_RESET_DAY_OF_WEEK ?? 5),
-    resetHour: Number(process.env.GOVERNOR_RESET_HOUR ?? 16),
+    resetHour: Number(process.env.GOVERNOR_RESET_HOUR ?? 14),
     // The zone whose midnight starts the planner's budget day (plan.ts's
     // computeDayPace): PUSH_TIME_ZONE, else the same default push uses.
     dayTimeZone: resolveDayTimeZone(process.env.PUSH_TIME_ZONE),

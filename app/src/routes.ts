@@ -1947,9 +1947,9 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   // cost per task, rolled up per project and per parent project.
   app.get("/usage/rollup", async () => getCostRollup());
 
-  // operator-configurable weekly reset point (e.g. Friday 16:00),
-  // used to scope "since reset" usage instead of a fixed calendar week - see
-  // settings.ts.
+  // operator-configurable weekly reset point (e.g. Friday 14:00),
+  // used to scope "since reset" usage instead of a fixed calendar week when
+  // no budget period covers now - see settings.ts.
   app.get("/settings/weekly-reset", async () => getWeeklyResetSetting());
 
   app.put("/settings/weekly-reset", async (req, reply) => {
