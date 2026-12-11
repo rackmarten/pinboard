@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // Calibrating the $ budget against Claude's own %: record the weekly or 5h
-// reading its UI shows, and see the $ per 1% the last two readings imply. The
-// implied figures are the server's (governor.ts scopeStatus); this lays them
-// out and posts a new reading.
+// reading its UI shows, and see the $ per 1% the latest reading of the cycle
+// implies. The implied figures are the server's (governor.ts scopeStatus);
+// this lays them out and posts a new reading.
 import { ref } from "vue";
 import { recordObservation, type GovernorStatus, type Scope } from "../api.js";
 import { formatDollarsPerPercent, impliedWeeklyBudgetHint, validReading } from "../calibration.js";

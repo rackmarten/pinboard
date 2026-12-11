@@ -66,6 +66,6 @@ describe("CalibrationCard", () => {
   it("asks for readings when there is no ratio yet", async () => {
     const html = await render(status(scope({ scope: "week" }), scope({ scope: "session" })));
     expect(html).toContain("none yet");
-    expect(html).toContain("Record two weekly readings");
+    expect(html).toContain("Record a weekly reading this cycle");
   });
 });
