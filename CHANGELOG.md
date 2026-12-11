@@ -172,6 +172,8 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
   per run, and the share of tasks sent back to rework, per model.
 
 ### Changed
+- The default fallback weekly reset is Friday 14:00 (`GOVERNOR_RESET_HOUR`
+  was 16), in the server's time zone, UTC in the container.
 - With nothing left in the budget period (or none set), `GET /budget/today` and the
   Plan screen's Today card say the week is spent, with the overshoot and when it
   resets, instead of a `$0.00` day, and no project's daily share reads as spent
@@ -260,6 +262,11 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
   The published image alone drops them uncopied.
 
 ### Fixed
+- The weekly cycle follows the budget period instead of a fixed Friday 16:00:
+  the since-reset totals, the governor's weekly readings and implied dollars
+  per 1%, and the next reset in `GET /governor/status` use the start and end
+  of the default license's current budget period. The configured reset is
+  only the fallback when no period covers now.
 - The implied weekly budget on the Plan screen paired the two most recent
   weekly readings whatever their age, so readings weeks apart (spanning
   several resets) made the $ per 1% far too high. It now uses the latest

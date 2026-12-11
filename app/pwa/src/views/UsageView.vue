@@ -287,7 +287,7 @@ async function triggerDigest(): Promise<void> {
         <v-card>
           <v-card-item>
             <template #title>Weekly reset</template>
-            <template #subtitle>When your plan allowance resets - used to scope "since reset" above</template>
+            <template #subtitle>Fallback for when no budget period covers now - "since reset" above follows the period otherwise</template>
           </v-card-item>
           <v-card-text v-if="resetSetting" class="d-flex align-center ga-3 flex-wrap">
             <v-select

@@ -29,7 +29,7 @@ test("worstState ranks danger above over_rate above healthy", () => {
 });
 
 test("nextWeeklyReset rolls forward to the configured day/hour", () => {
-  // 2026-09-08 is a Tuesday; default reset is Friday (5) 16:00.
+  // 2026-09-08 is a Tuesday; default reset is Friday (5) 14:00.
   const now = new Date("2026-09-08T10:00:00");
   const next = nextWeeklyReset(now);
   assert.equal(next.getDay(), config.governor.resetDayOfWeek);
@@ -39,7 +39,7 @@ test("nextWeeklyReset rolls forward to the configured day/hour", () => {
 });
 
 test("nextWeeklyReset skips to next week once today's reset has passed", () => {
-  const now = new Date("2026-09-11T17:00:00"); // Friday, after 16:00
+  const now = new Date("2026-09-11T17:00:00"); // Friday, after 14:00
   if (now.getDay() === config.governor.resetDayOfWeek && now.getHours() >= config.governor.resetHour) {
     const next = nextWeeklyReset(now);
     assert.ok(next.getTime() - now.getTime() > 6 * 24 * 3_600_000);
@@ -51,7 +51,7 @@ test("cycleStartFor has no tracked cycle boundary for the rolling session window
 });
 
 test("cycleStartFor returns the most recent weekly reset for the week scope", () => {
-  // 2026-09-08 is a Tuesday; default reset is Friday (5) 16:00, so the most
+  // 2026-09-08 is a Tuesday; default reset is Friday (5) 14:00, so the most
   // recent one is the prior Friday.
   const now = new Date("2026-09-08T10:00:00");
   const start = cycleStartFor("week", now);
@@ -59,6 +59,30 @@ test("cycleStartFor returns the most recent weekly reset for the week scope", ()
   assert.equal(start!.getDay(), config.governor.resetDayOfWeek);
   assert.equal(start!.getHours(), config.governor.resetHour);
   assert.ok(start!.getTime() <= now.getTime());
+});
+
+test("cycleStartFor follows a covering budget period's start, whatever the configured reset", () => {
+  const now = new Date("2026-12-12T10:00:00Z");
+  const period = { startsAt: "2026-12-11T14:00:00.000Z", endsAt: "2026-12-18T14:00:00.000Z" };
+  assert.equal(cycleStartFor("week", now, period)!.toISOString(), "2026-12-11T14:00:00.000Z");
+  // without a period the configured day/hour applies
+  const fallback = cycleStartFor("week", now, null)!;
+  assert.equal(fallback.getDay(), config.governor.resetDayOfWeek);
+  assert.equal(fallback.getHours(), config.governor.resetHour);
+  // the rolling session window never has a cycle start
+  assert.equal(cycleStartFor("session", now, period), null);
+});
+
+test("nextWeeklyReset is the covering period's end, else the configured day/hour", () => {
+  const now = new Date("2026-12-12T10:00:00Z");
+  const period = { startsAt: "2026-12-11T14:00:00.000Z", endsAt: "2026-12-18T14:00:00.000Z" };
+  assert.equal(nextWeeklyReset(now, period).toISOString(), "2026-12-18T14:00:00.000Z");
+  assert.equal(nextWeeklyReset(now, null).getHours(), config.governor.resetHour);
+});
+
+test("the fallback reset is Friday 14:00", () => {
+  assert.equal(config.governor.resetDayOfWeek, 5);
+  assert.equal(config.governor.resetHour, 14);
 });
 
 test("estimatePercent converts cost to a %-of-window using a $-per-% rate", () => {

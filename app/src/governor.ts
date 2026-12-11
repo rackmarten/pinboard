@@ -4,7 +4,7 @@ import { db, sql } from "./db/client.js";
 import { agents, budgetRateHistory, budgetRates, tasks, usageObservations } from "./db/schema.js";
 import { getLicenseSettings } from "./licenses.js";
 import { getPlannerSettings } from "./settings.js";
-import { calibrationCostUsd, currentWeeklyResetStart } from "./usage.js";
+import { calibrationCostUsd, getCyclePeriod, weeklyResetStart, type CyclePeriod } from "./usage.js";
 
 export type Scope = "week" | "session";
 export type GovernorState = "unconfigured" | "healthy" | "over_rate" | "danger" | "critical";
@@ -207,9 +207,10 @@ export function deriveState(availablePercent: number | null): GovernorState {
   return "healthy";
 }
 
-// Next weekly reset at the configured day-of-week/hour, server-local time -
-// see config.ts's note on where that Friday 16:00 default came from.
-export function nextWeeklyReset(now = new Date()): Date {
+// Next weekly reset: the end of the covering budget period, else the next
+// configured day-of-week/hour (server-local time, see config.ts).
+export function nextWeeklyReset(now = new Date(), period: CyclePeriod | null = null): Date {
+  if (period) return new Date(period.endsAt);
   const next = new Date(now);
   next.setHours(config.governor.resetHour, 0, 0, 0);
   let daysAhead = (config.governor.resetDayOfWeek - next.getDay() + 7) % 7;
@@ -236,21 +237,25 @@ interface ScopeStatus {
 }
 
 // the only cycle boundary this codebase actually tracks is the
-// weekly plan-allowance reset (config.governor.resetDayOfWeek/resetHour,
-// mirroring nextWeeklyReset above rather than the operator-configurable
-// settings.ts version, to stay consistent with the rest of this file). The
-// rolling 5h session window has no equivalent tracked boundary, so a manual
-// session reading never auto-expires - it's superseded the moment a new
-// manual reading comes in, same as before this task.
-export function cycleStartFor(scope: Scope, now = new Date()): Date | null {
+// weekly plan-allowance reset: the start of the license's covering budget
+// period (`period`, see usage.ts's getCyclePeriod), else the most recent
+// config.governor.resetDayOfWeek/resetHour (mirroring nextWeeklyReset above
+// rather than the operator-configurable settings.ts version, to stay
+// consistent with the rest of this file). The rolling 5h session window has
+// no equivalent tracked boundary, so a manual session reading never
+// auto-expires - it's superseded the moment a new manual reading comes in,
+// same as before this task.
+export function cycleStartFor(scope: Scope, now = new Date(), period: CyclePeriod | null = null): Date | null {
   if (scope !== "week") return null;
-  return currentWeeklyResetStart(now, config.governor.resetDayOfWeek, config.governor.resetHour);
+  return weeklyResetStart(now, period, config.governor.resetDayOfWeek, config.governor.resetHour);
 }
 
-async function isManualObservationCurrent(scope: Scope): Promise<{ manual: Observation | null; current: boolean }> {
+async function isManualObservationCurrent(
+  scope: Scope,
+  cycleStart: Date | null,
+): Promise<{ manual: Observation | null; current: boolean }> {
   const [manual] = await listObservations(scope, 1, "manual");
   if (!manual) return { manual: null, current: false };
-  const cycleStart = cycleStartFor(scope);
   const current = !cycleStart || new Date(manual.observedAt) >= cycleStart;
   return { manual, current };
 }
@@ -259,8 +264,8 @@ async function isManualObservationCurrent(scope: Scope): Promise<{ manual: Obser
 // for this scope: a manual reading stays authoritative until its cycle ends
 // (see cycleStartFor), after which the latest auto-derived one takes over -
 // falling back to a stale manual reading if nothing has been derived yet.
-async function effectiveObservation(scope: Scope): Promise<Observation | null> {
-  const { manual, current } = await isManualObservationCurrent(scope);
+async function effectiveObservation(scope: Scope, cycleStart: Date | null): Promise<Observation | null> {
+  const { manual, current } = await isManualObservationCurrent(scope, cycleStart);
   if (manual && current) return manual;
   const [derived] = await listObservations(scope, 1, "derived");
   return derived ?? manual;
@@ -276,8 +281,8 @@ export async function deriveObservationFromUsage(scope: Scope): Promise<Observat
   const usdPerPercent = rate ? (scope === "week" ? rate.usdPerWeekPercent : rate.usdPerSessionPercent) : null;
   if (usdPerPercent === null) return null; // no budget rate recorded yet - nothing to convert cost into %
 
-  const { manual, current } = await isManualObservationCurrent(scope);
-  const cycleStart = cycleStartFor(scope);
+  const cycleStart = cycleStartFor(scope, new Date(), await getCyclePeriod());
+  const { manual, current } = await isManualObservationCurrent(scope, cycleStart);
 
   let baselinePercent: number;
   let baselineAt: Date;
@@ -329,8 +334,9 @@ export function impliedSpan(
   return used > 0 ? { from: cycleStart, to: new Date(latest.observedAt), percentUsed: used } : null;
 }
 
-async function scopeStatus(scope: Scope): Promise<ScopeStatus> {
-  const latest = await effectiveObservation(scope);
+async function scopeStatus(scope: Scope, period: CyclePeriod | null): Promise<ScopeStatus> {
+  const cycleStart = cycleStartFor(scope, new Date(), period);
+  const latest = await effectiveObservation(scope, cycleStart);
   // impliedDollarsPerPercent is a real-world cross-check, so it's derived
   // from actual manual readings only - mixing in "derived" entries here
   // would be circular, since those are themselves computed from the rate.
@@ -347,7 +353,7 @@ async function scopeStatus(scope: Scope): Promise<ScopeStatus> {
   // interpolation isn't load-bearing. See impliedSpan for which readings
   // are paired (never across a reset).
   let impliedDollarsPerPercent: number | null = null;
-  const span = impliedSpan(manualReadings, cycleStartFor(scope));
+  const span = impliedSpan(manualReadings, cycleStart);
   if (span) {
     const cost = await sumCostBetween(span.from, span.to);
     impliedDollarsPerPercent = cost / span.percentUsed;
@@ -535,16 +541,17 @@ export interface GovernorStatus {
 }
 
 export async function getGovernorStatus(): Promise<GovernorStatus> {
+  const period = await getCyclePeriod();
   const [week, session, executing, planner] = await Promise.all([
-    scopeStatus("week"),
-    scopeStatus("session"),
+    scopeStatus("week", period),
+    scopeStatus("session", period),
     getExecutingSnapshot(),
     // report the same global limit the claim check actually
     // enforces, which is now operator-editable, rather than the env default
     // this used to echo back.
     getPlannerSettings(),
   ]);
-  const reset = nextWeeklyReset();
+  const reset = nextWeeklyReset(new Date(), period);
 
   return {
     week,

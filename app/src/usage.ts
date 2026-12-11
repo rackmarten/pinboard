@@ -1,7 +1,9 @@
 import { and, eq, gte } from "drizzle-orm";
 import { db, sql } from "./db/client.js";
 import { projects, tasks } from "./db/schema.js";
+import { getDefaultLicenseId } from "./licenses.js";
 import { sendMail } from "./mailer.js";
+import { getCurrentBudgetPeriod } from "./plan.js";
 import { getWeeklyResetSetting } from "./settings.js";
 
 export interface DailyCost {
@@ -13,11 +15,11 @@ export interface DailyCost {
 export interface UsageSummary {
   todayUsd: number;
   monthUsd: number;
-  // since the operator's configured weekly plan-allowance reset
-  // (settings.ts's getWeeklyResetSetting), not a fixed Mon-00:00 calendar
-  // week - a calendar week reads as near-empty right after a mid-week reset
-  // (e.g. Friday 16:00) even though real spend since the actual reset is
-  // high.
+  // since the weekly plan-allowance reset: the start of the license's current
+  // budget period, else the configured reset (settings.ts's
+  // getWeeklyResetSetting). Not a fixed Mon-00:00 calendar week - that reads
+  // as near-empty right after a mid-week reset even though real spend since
+  // the actual reset is high.
   sinceResetUsd: number;
   resetStart: string; // ISO timestamp of the most recent weekly reset used above
   daily: DailyCost[];
@@ -96,6 +98,28 @@ export function currentWeeklyResetStart(now: Date, dayOfWeek: number, hour: numb
   return start;
 }
 
+// The weekly cycle follows the license's budget period (the plan's own week:
+// its start is the reset that just happened, its end the next one). The
+// configured day/hour only applies when no period covers `now`.
+export interface CyclePeriod {
+  startsAt: string | Date;
+  endsAt: string | Date;
+}
+
+export function weeklyResetStart(now: Date, period: CyclePeriod | null, dayOfWeek: number, hour: number): Date {
+  return period ? new Date(period.startsAt) : currentWeeklyResetStart(now, dayOfWeek, hour);
+}
+
+// The default license's budget period covering `now`, null when there is none.
+// The governor's observations and the usage totals are not split per license,
+// so they follow the default license, like GET /plan does without ?licenseId=.
+// Like every reader of the current period it can insert a recurring week that
+// is missing (plan.ts's getCurrentBudgetPeriod), and a period of any length
+// becomes the cycle, though recurrence only makes 7-day ones.
+export async function getCyclePeriod(now = new Date()): Promise<CyclePeriod | null> {
+  return getCurrentBudgetPeriod(await getDefaultLicenseId(), now);
+}
+
 // costUsd on `handoffs` is stored as text (see schema.ts's note on why) so
 // every aggregate needs an explicit ::numeric cast - drizzle's query builder
 // has no clean way to express that, hence the raw `sql` (same postgres.js
@@ -127,8 +151,8 @@ export async function getUsageSummary(days = 30): Promise<UsageSummary> {
   const rangeStart = new Date(startOfToday);
   rangeStart.setDate(rangeStart.getDate() - (days - 1));
 
-  const { dayOfWeek, hour } = await getWeeklyResetSetting();
-  const resetStart = currentWeeklyResetStart(now, dayOfWeek, hour);
+  const [{ dayOfWeek, hour }, period] = await Promise.all([getWeeklyResetSetting(), getCyclePeriod(now)]);
+  const resetStart = weeklyResetStart(now, period, dayOfWeek, hour);
 
   const [todayUsd, sinceResetUsd, monthUsd, interactiveToday, interactiveSinceReset, interactiveMonth, dailyRows] = await Promise.all([
     sumCostSince(startOfToday),
@@ -204,8 +228,9 @@ export interface CostRollup {
 // aggregating in JS keeps the parent-rollup logic (arbitrary depth, cycle-safe)
 // in one place instead of a second, harder-to-read recursive SQL query.
 export async function getCostRollup(): Promise<CostRollup> {
-  const { dayOfWeek, hour } = await getWeeklyResetSetting();
-  const resetStart = currentWeeklyResetStart(new Date(), dayOfWeek, hour);
+  const now = new Date();
+  const [{ dayOfWeek, hour }, period] = await Promise.all([getWeeklyResetSetting(), getCyclePeriod(now)]);
+  const resetStart = weeklyResetStart(now, period, dayOfWeek, hour);
 
   const [taskRows, projectRows] = await Promise.all([
     sql<{ task_id: number; title: string; project_id: number; total: string; since_reset: string }[]>`

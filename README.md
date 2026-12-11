@@ -251,6 +251,17 @@ the root. Old root API calls are no longer aliased.
 | `GET /budget/today?sessionId=&cwd=&licenseId=&linuxUser=` | Today's budget for a session-start hook: `{line, project}`. `line` is one sentence, `Today: $X of $Y used (agents $A, you $B of $R reserve).`, followed by a sentence about the session's project while its daily share is spent and not acknowledged today. With nothing left in the period, or no period set, `line` says so instead of a `$0.00` day (`This week's budget is spent ($X over), until Sat 01:00. Agents run only budget-approved tasks; you can keep working.`, the reset in the plan's time zone) and `shareSpent` stays false for every project. `project` is `{id, slug, name, spentUsd, shareUsd, shareSpent, acknowledged}` (`shareUsd` null without a share) or `null`: the project the `cwd` resolves to (same matching as `POST /session-links`), else the one the session id was attributed to earlier. The license is `licenseId`, else the one running as `linuxUser` (unknown: 400), else the default |
 | `POST /budget/ack` | `{projectId}`: the operator saw that project's spent share; `GET /budget/today` leaves its sentence out for the rest of the local day. Idempotent; returns `{projectId, day}`, 404 for an unknown project |
 
+#### Weekly cycle
+
+The weekly cycle (the "since reset" totals, the governor's weekly readings and
+the implied dollars per 1%, and the next reset `work usage status` reports)
+follows the default license's current budget period: it starts when the period
+starts and resets when it ends. The reset day and hour are only a fallback for
+when no period covers now: the governor uses `GOVERNOR_RESET_DAY_OF_WEEK` and
+`GOVERNOR_RESET_HOUR` (default Friday 14:00), the usage totals use the reset
+set on the Usage screen, which starts from those. They are read in the
+server's time zone, so UTC in the container.
+
 #### Daily budget and agent pace
 
 The period budget is spread over its days. Each local day (midnight to
