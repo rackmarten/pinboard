@@ -35,6 +35,13 @@ const allowanceBar = computed(() => percentOf(props.today.agentAllowanceNowUsd, 
 const interactiveBar = computed(() => percentOf(props.today.interactiveSpentUsd, props.today.interactiveReserveUsd));
 const interactiveOver = computed(() => props.today.interactiveSpentUsd > props.today.interactiveReserveUsd);
 
+// The operator's unspent reserve is the agents' until the day's window ends
+// (the period's end, or midnight if that comes first).
+const reserveReleased = computed(() => (props.today.reserveReleasedUsd ?? 0) > 0);
+const releaseUntil = computed(() =>
+  new Date(props.today.endsAt).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }),
+);
+
 // nextFreeAt at or after the day's end means nothing more starts today.
 const nextFree = computed(() => {
   const at = props.today.nextFreeAt;
@@ -72,6 +79,9 @@ const nextFree = computed(() => {
             class="my-1"
           />
           <div class="text-caption text-medium-emphasis">{{ usd(today.agentShareUsd) }} for the whole day · {{ nextFree }}</div>
+          <div v-if="reserveReleased" class="text-caption text-medium-emphasis">
+            Your unused reserve goes to agents until {{ releaseUntil }}
+          </div>
         </div>
         <div style="min-width: 200px" class="flex-grow-1">
           <div class="text-caption text-medium-emphasis">Interactive</div>

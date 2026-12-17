@@ -785,6 +785,9 @@ export const appSettings = pgTable("app_settings", {
   // never set (settings.ts's defaults apply).
   interactiveSharePercent: integer("interactive_share_percent"),
   burstPercent: integer("burst_percent"),
+  // reserveReleaseHours: how long before the budget period ends agents may
+  // also use the day's unspent interactive reserve; 0 is off.
+  reserveReleaseHours: integer("reserve_release_hours"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

@@ -62,6 +62,7 @@ import {
   validateDayOfWeek,
   validateHour,
   validatePercentSetting,
+  validateReleaseHours,
   validatePositiveInteger,
   validatePositiveNumber,
   type PlannerSettings,
@@ -2743,6 +2744,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       useEffortScaling?: unknown;
       interactiveSharePercent?: unknown;
       burstPercent?: unknown;
+      reserveReleaseHours?: unknown;
     };
     const patch: Partial<PlannerSettings> = {};
     try {
@@ -2763,6 +2765,9 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       }
       if (body.burstPercent !== undefined) {
         patch.burstPercent = validatePercentSetting(body.burstPercent, "burstPercent");
+      }
+      if (body.reserveReleaseHours !== undefined) {
+        patch.reserveReleaseHours = validateReleaseHours(body.reserveReleaseHours, "reserveReleaseHours");
       }
     } catch (err) {
       throw badRequest(err instanceof Error ? err.message : String(err));

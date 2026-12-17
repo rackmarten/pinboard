@@ -1,0 +1,1 @@
+ALTER TABLE "app_settings" ADD COLUMN "reserve_release_hours" integer;
