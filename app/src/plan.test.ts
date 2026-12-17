@@ -963,6 +963,17 @@ test("reserve release: the refusal's wait follows the combined ramp", () => {
   assert.equal(refusal?.waitUntil, at(18.4).toISOString());
 });
 
+test("reserve release: a wait just before the window opens ends where it opens", () => {
+  // Last day, window opens at 12:00; a $70 task is over the $60 base share.
+  const big = dayPaceRefusal(pace({ ...lastDay, now: at(10) }), 70, at(10));
+  assert.equal(big?.waitUntil, at(12).toISOString());
+  // Pace wait that would land after the window opens is capped there too.
+  const paced = dayPaceRefusal(pace({ ...lastDay, now: at(10), agentSpentUsd: 40 }), 15, at(10));
+  assert.equal(paced?.waitUntil, at(12).toISOString());
+  // Once it is open the share already includes the release, so no cap.
+  assert.notEqual(dayPaceRefusal(pace({ ...lastDay, now: at(13) }), 95, at(13))?.waitUntil, at(24).toISOString());
+});
+
 test("rolled-over budget: unspent days carry forward into the next", () => {
   // Six days left, and yesterday spent nothing of its $100.
   const p = pace({ periodEndsAt: at(24 * 6), periodBudgetUsd: 700, spentBeforeDayUsd: 0 });

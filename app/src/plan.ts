@@ -525,6 +525,13 @@ export function dayPaceRefusal(pace: DayPace, costUsd: number, now: Date): { rea
       waitUntil: tomorrow,
     };
   }
+  // A release window that opens later today lifts the share then, so a wait
+  // that rests on the share ends there to be asked again, not at midnight.
+  const releaseOpensAt =
+    pace.releaseStartsAt && pace.releaseStartsAt.getTime() > now.getTime() && pace.releaseStartsAt.getTime() < pace.endsAt.getTime()
+      ? pace.releaseStartsAt.toISOString()
+      : null;
+  const shareWait = (at: string): string => (releaseOpensAt && releaseOpensAt < at ? releaseOpensAt : at);
   const allowanceLeft = pace.agentAllowanceNowUsd - pace.agentSpentUsd;
   if (pace.agentSpentUsd < pace.agentAllowanceNowUsd && costUsd <= Math.min(allowanceLeft, pace.dayBudgetUsd - totalSpent)) return null;
   if (costUsd > pace.dayBudgetUsd - totalSpent) {
@@ -538,14 +545,14 @@ export function dayPaceRefusal(pace: DayPace, costUsd: number, now: Date): { rea
     // underspend, or the period's last day, which gets all that is left.
     return {
       reason: `the next task (~$${costUsd.toFixed(2)}) is bigger than the agents' whole share today ($${pace.agentShareUsd.toFixed(2)}) - waiting for a day with more budget`,
-      waitUntil: tomorrow,
+      waitUntil: shareWait(tomorrow),
     };
   }
   const target = pace.agentSpentUsd + costUsd;
   if (target > pace.agentShareUsd) {
     return {
       reason: `agents have used $${pace.agentSpentUsd.toFixed(2)} of today's $${pace.agentShareUsd.toFixed(2)} share - waiting until tomorrow`,
-      waitUntil: tomorrow,
+      waitUntil: shareWait(tomorrow),
     };
   }
   // Solve agentAllowanceAt(t) = target for t. Both ramps are linear from `now`
@@ -561,7 +568,7 @@ export function dayPaceRefusal(pace: DayPace, costUsd: number, now: Date): { rea
   const at = new Date(Math.max(now.getTime(), Math.ceil(now.getTime() + waitMs)));
   return {
     reason: `agent pace: $${pace.agentSpentUsd.toFixed(2)} of $${pace.agentAllowanceNowUsd.toFixed(2)} allowed so far today - waiting until the next ~$${costUsd.toFixed(2)} task fits`,
-    waitUntil: at.toISOString(),
+    waitUntil: shareWait(at.toISOString()),
   };
 }
 
