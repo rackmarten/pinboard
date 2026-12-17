@@ -64,11 +64,15 @@ export interface PlannerSettings {
   // How far ahead of an even pace agents may spend during the day, in
   // percent of the day budget.
   burstPercent: number;
+  // In the last this-many hours of the budget period, agents may also use the
+  // day's unspent interactive reserve; 0 turns it off.
+  reserveReleaseHours: number;
 }
 
 export const DEFAULT_USE_EFFORT_SCALING = true;
 export const DEFAULT_INTERACTIVE_SHARE_PERCENT = 40;
 export const DEFAULT_BURST_PERCENT = 10;
+export const DEFAULT_RESERVE_RELEASE_HOURS = 12;
 
 export function resolveUseEffortScaling(stored: boolean | null | undefined): boolean {
   return stored ?? DEFAULT_USE_EFFORT_SCALING;
@@ -91,6 +95,12 @@ export function validatePercentSetting(value: unknown, field: string): number {
   return n;
 }
 
+export function validateReleaseHours(value: unknown, field: string): number {
+  const n = Number(value);
+  if (typeof value !== "number" || !Number.isInteger(n) || n < 0 || n > 168) throw new Error(`${field} must be an integer 0-168`);
+  return n;
+}
+
 export function validatePositiveInteger(value: unknown, field: string): number {
   const n = Number(value);
   if (!Number.isInteger(n) || n <= 0) throw new Error(`${field} must be a positive integer`);
@@ -106,6 +116,7 @@ export async function getPlannerSettings(): Promise<PlannerSettings> {
     useEffortScaling: resolveUseEffortScaling(row?.useEffortScaling),
     interactiveSharePercent: row?.interactiveSharePercent ?? DEFAULT_INTERACTIVE_SHARE_PERCENT,
     burstPercent: row?.burstPercent ?? DEFAULT_BURST_PERCENT,
+    reserveReleaseHours: row?.reserveReleaseHours ?? DEFAULT_RESERVE_RELEASE_HOURS,
   };
 }
 
@@ -120,6 +131,7 @@ export async function updatePlannerSettings(patch: Partial<PlannerSettings>): Pr
     ...(patch.useEffortScaling !== undefined ? { useEffortScaling: patch.useEffortScaling } : {}),
     ...(patch.interactiveSharePercent !== undefined ? { interactiveSharePercent: patch.interactiveSharePercent } : {}),
     ...(patch.burstPercent !== undefined ? { burstPercent: patch.burstPercent } : {}),
+    ...(patch.reserveReleaseHours !== undefined ? { reserveReleaseHours: patch.reserveReleaseHours } : {}),
     updatedAt: new Date(),
   };
   await db

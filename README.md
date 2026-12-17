@@ -280,7 +280,18 @@ than their share. A new run starts only when its estimate fits under that
 allowance and under what is left of the day budget; otherwise
 `/plan/next` says why and when it fits again. Once agents and interactive
 together have spent the day budget, agents wait until midnight. The period
-and 5h window gates still apply on top. A `budget-approved` task skips the
+and 5h window gates still apply on top.
+
+In the last `reserveReleaseHours` of the period (default 12, 0 turns it off)
+the operator's unspent reserve is released too: the agents' share for the rest
+of the day becomes the larger of their normal share and the day budget minus
+what interactive sessions have spent today. The extra is released evenly from
+the start of that window to the period's end (or the day's end, if that comes
+first), on top of the normal allowance, and the day total above still caps
+agents plus interactive. `GET /plan` reports it as `today.reserveReleasedUsd`
+(0 outside the window) and `today.releaseStartsAt`; the Today card says when
+it is active. The setting sits next to the other two in the Plan screen's
+settings and in `PUT /settings/planner`. A `budget-approved` task skips the
 day gates as it skips the others. A task estimated above the agents' whole
 share waits for a day with more budget (one that inherits underspend, or the
 period's last day). Two limits: a run's cost counts only once its handoff

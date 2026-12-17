@@ -43,6 +43,9 @@ for (const [name, payload] of [
   ["a negative burst", { burstPercent: -1 }],
   ["a fractional share", { interactiveSharePercent: 12.5 }],
   ["a string burst", { burstPercent: "10" }],
+  ["a negative release window", { reserveReleaseHours: -1 }],
+  ["a fractional release window", { reserveReleaseHours: 1.5 }],
+  ["a release window over a week", { reserveReleaseHours: 169 }],
 ] as const) {
   test(`PUT /settings/planner rejects ${name} with 400`, async () => {
     const res = await app.inject({ method: "PUT", url: "/settings/planner", payload });
@@ -121,6 +124,8 @@ describe("against a real database", { skip: adminUrl ? false : "PINBOARD_TEST_DA
     assert.ok(today.dayBudgetUsd > 0 && today.dayBudgetUsd <= 100, String(today.dayBudgetUsd));
     assert.ok(Math.abs(today.agentShareUsd - today.dayBudgetUsd * 0.6) < 1e-9);
     assert.ok(Math.abs(today.interactiveReserveUsd - today.dayBudgetUsd * 0.4) < 1e-9);
+    // The period ends in days, so the reserve is not released yet.
+    assert.equal(today.reserveReleasedUsd, 0);
 
     // A roomy 5h window, so the day gate is the one that answers.
     await sql`UPDATE licenses SET session_budget_usd = 1000 WHERE id = ${licenseId}`;
@@ -191,5 +196,14 @@ describe("against a real database", { skip: adminUrl ? false : "PINBOARD_TEST_DA
     assert.equal(read.interactiveSharePercent, 25);
     assert.equal(read.burstPercent, 0);
     assert.equal((await plan()).settings.interactiveSharePercent, 25);
+  });
+
+  test("reserveReleaseHours defaults to 12, round-trips, and 0 turns it off", async () => {
+    assert.equal((await app.inject({ url: "/settings/planner" })).json().reserveReleaseHours, 12);
+    const put = await app.inject({ method: "PUT", url: "/settings/planner", payload: { reserveReleaseHours: 0 } });
+    assert.equal(put.statusCode, 200, put.body);
+    assert.equal(put.json().reserveReleaseHours, 0);
+    assert.equal((await plan()).settings.reserveReleaseHours, 0);
+    await app.inject({ method: "PUT", url: "/settings/planner", payload: { reserveReleaseHours: 12 } });
   });
 });

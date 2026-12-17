@@ -39,6 +39,13 @@ describe("TodayCard", () => {
     expect(html).toContain("the pace allows a start now");
   });
 
+  it("says when the unused reserve goes to agents, only while it does", async () => {
+    expect(await render(today)).not.toContain("unused reserve");
+    expect(await render({ ...today, reserveReleasedUsd: 0, releaseStartsAt: "2026-12-09T11:00:00.000Z" })).not.toContain("unused reserve");
+    const released = await render({ ...today, reserveReleasedUsd: 20, releaseStartsAt: "2026-12-09T11:00:00.000Z" });
+    expect(released).toContain("Your unused reserve goes to agents until");
+  });
+
   it("says when agents may start again, and when not before tomorrow", async () => {
     const later = await render({ ...today, agentSpentUsd: 40, nextFreeAt: "2026-12-09T12:00:00.000Z" });
     expect(later).toContain("agents may start again at");

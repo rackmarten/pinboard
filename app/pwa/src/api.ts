@@ -1040,6 +1040,9 @@ export interface PlannerSettings {
   // far ahead of an even pace agents may spend, both in percent of the day.
   interactiveSharePercent: number;
   burstPercent: number;
+  // In the period's last this-many hours, agents may also use the day's unspent
+  // reserve; 0 is off. Optional for a server that predates it.
+  reserveReleaseHours?: number;
 }
 
 // Today's budget and agent pace (the server's plan.ts computeDayPace).
@@ -1049,6 +1052,11 @@ export interface PlanToday {
   timeZone: string;
   dayBudgetUsd: number;
   agentShareUsd: number;
+  // The part of the share that is the operator's unspent reserve, released to
+  // agents near the period's end (0 outside it); optional for a server that
+  // predates it.
+  reserveReleasedUsd?: number;
+  releaseStartsAt?: string | null;
   agentAllowanceNowUsd: number;
   agentSpentUsd: number;
   interactiveReserveUsd: number;

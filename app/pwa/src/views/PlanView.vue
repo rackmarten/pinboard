@@ -65,6 +65,7 @@ const formConcurrency = ref<number | string | null>(null);
 const formDefaultTaskCostUsd = ref<number | string | null>(null);
 const formInteractiveSharePercent = ref<number | string | null>(null);
 const formBurstPercent = ref<number | string | null>(null);
+const formReserveReleaseHours = ref<number | string | null>(null);
 // this seat's own overrides of the two global defaults above.
 // null/blank means "inherit the global default", which is what the field's
 // hint spells out rather than leaving the operator to guess what empty does.
@@ -252,6 +253,7 @@ async function openSettings(): Promise<void> {
   formConcurrency.value = globalSettings.value?.concurrencyGlobal ?? p.concurrency.global;
   formInteractiveSharePercent.value = globalSettings.value?.interactiveSharePercent ?? p.settings.interactiveSharePercent;
   formBurstPercent.value = globalSettings.value?.burstPercent ?? p.settings.burstPercent;
+  formReserveReleaseHours.value = globalSettings.value?.reserveReleaseHours ?? p.settings.reserveReleaseHours ?? null;
   saveError.value = null;
   settingsOpen.value = true;
 }
@@ -328,6 +330,8 @@ async function saveSettings(): Promise<void> {
     const burst = blankToNull(formBurstPercent.value);
     if (interactiveShare !== null) patch.interactiveSharePercent = interactiveShare;
     if (burst !== null) patch.burstPercent = burst;
+    const releaseHours = blankToNull(formReserveReleaseHours.value);
+    if (releaseHours !== null) patch.reserveReleaseHours = releaseHours;
     if (Object.keys(patch).length) await updatePlannerSettings(patch);
 
     // a blank seat field clears the override (back to the global
@@ -744,6 +748,18 @@ function waitText(reason: string | null, waitUntil: string): string {
             density="comfortable"
             class="mt-3"
             hint="How far ahead of an even pace agents may spend, in % of the day budget"
+            persistent-hint
+          />
+          <v-text-field
+            v-model.number="formReserveReleaseHours"
+            label="Release unused reserve before the reset (hours)"
+            type="number"
+            step="1"
+            min="0"
+            max="168"
+            density="comfortable"
+            class="mt-3"
+            hint="In the last hours of the period agents may also use what you haven't spent of your reserve; 0 turns it off"
             persistent-hint
           />
         </v-card-text>

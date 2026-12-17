@@ -351,6 +351,14 @@ export function packPlan(input: PackInput): PackResult {
 // Of each day, interactiveSharePercent is kept for the operator's own
 // sessions; agents get the rest, released evenly over the day plus a burst
 // so the first task of the morning doesn't wait for the clock.
+//
+// The reserve is only the operator's until the period's last reserveReleaseHours.
+// From then on whatever of the day budget the operator hasn't spent is also
+// the agents' (share = max(normal share, day budget - interactive spent)); the
+// extra is released evenly from the start of that window to the end of the
+// day's window (the period's end, or midnight if that comes first), on top of
+// the normal allowance. The day total still caps agents plus interactive, so
+// the operator's own spend always keeps counting.
 
 const DAY_MS = 86_400_000;
 
@@ -417,8 +425,14 @@ export interface DayPace {
   startsAt: Date;
   endsAt: Date;
   dayBudgetUsd: number;
+  // The agents' whole share today, including any released reserve.
   agentShareUsd: number;
   burstUsd: number;
+  // The part of agentShareUsd that is the operator's unspent reserve, released
+  // from releaseStartsAt on; 0 outside the release window.
+  reserveReleasedUsd: number;
+  // When the period's last reserveReleaseHours begin; null when it is off.
+  releaseStartsAt: Date | null;
   agentAllowanceNowUsd: number;
   agentSpentUsd: number;
   interactiveReserveUsd: number;
@@ -444,6 +458,7 @@ export function computeDayPace(input: {
   interactiveSpentUsd: number;
   interactiveSharePercent: number;
   burstPercent: number;
+  reserveReleaseHours: number;
 }): DayPace {
   const { now, window, periodEndsAt, periodBudgetUsd, spentBeforeDayUsd, agentSpentUsd, interactiveSpentUsd } = input;
   const start = window.startsAt.getTime();
@@ -452,7 +467,11 @@ export function computeDayPace(input: {
   const periodSpentUsd = spentBeforeDayUsd + agentSpentUsd + interactiveSpentUsd;
   const remainingAtStart = Math.max(0, periodBudgetUsd - spentBeforeDayUsd);
   const dayBudgetUsd = periodLeftMs > 0 ? remainingAtStart * Math.min(1, dayMs / periodLeftMs) : 0;
-  const agentShareUsd = dayBudgetUsd * (1 - input.interactiveSharePercent / 100);
+  const baseShareUsd = dayBudgetUsd * (1 - input.interactiveSharePercent / 100);
+  const releaseStartsAt = input.reserveReleaseHours > 0 ? new Date(periodEndsAt.getTime() - input.reserveReleaseHours * 3_600_000) : null;
+  const releasing = releaseStartsAt !== null && now.getTime() >= releaseStartsAt.getTime() && now.getTime() < window.endsAt.getTime();
+  const reserveReleasedUsd = releasing ? Math.max(0, dayBudgetUsd - interactiveSpentUsd - baseShareUsd) : 0;
+  const agentShareUsd = baseShareUsd + reserveReleasedUsd;
   const burstUsd = dayBudgetUsd * (input.burstPercent / 100);
   const pace: DayPace = {
     startsAt: window.startsAt,
@@ -460,9 +479,11 @@ export function computeDayPace(input: {
     dayBudgetUsd,
     agentShareUsd,
     burstUsd,
+    reserveReleasedUsd,
+    releaseStartsAt,
     agentAllowanceNowUsd: 0,
     agentSpentUsd,
-    interactiveReserveUsd: dayBudgetUsd - agentShareUsd,
+    interactiveReserveUsd: dayBudgetUsd - baseShareUsd,
     interactiveSpentUsd,
     periodRemainingUsd: Math.max(0, periodBudgetUsd - periodSpentUsd),
     periodOverUsd: Math.max(0, periodSpentUsd - periodBudgetUsd),
@@ -472,12 +493,24 @@ export function computeDayPace(input: {
   return pace;
 }
 
-// What agents may have spent by `at`: their share released evenly over the
-// day, plus the burst, never more than the share itself.
-export function agentAllowanceAt(pace: Pick<DayPace, "startsAt" | "endsAt" | "agentShareUsd" | "burstUsd">, at: Date): number {
+type AllowanceInput = Pick<DayPace, "startsAt" | "endsAt" | "agentShareUsd" | "burstUsd" | "reserveReleasedUsd" | "releaseStartsAt">;
+
+// How far through its release window the day is: 0 before it, 1 at the end.
+function releaseFraction(pace: Pick<DayPace, "endsAt" | "releaseStartsAt">, at: Date): number {
+  if (!pace.releaseStartsAt) return 0;
+  const releaseMs = pace.endsAt.getTime() - pace.releaseStartsAt.getTime();
+  if (releaseMs <= 0) return 1;
+  return Math.min(1, Math.max(0, (at.getTime() - pace.releaseStartsAt.getTime()) / releaseMs));
+}
+
+// What agents may have spent by `at`: their normal share released evenly over
+// the day, plus the burst, plus the released reserve spread evenly over the
+// release window, never more than the share itself.
+export function agentAllowanceAt(pace: AllowanceInput, at: Date): number {
   const dayMs = pace.endsAt.getTime() - pace.startsAt.getTime();
   const elapsed = dayMs > 0 ? Math.min(1, Math.max(0, (at.getTime() - pace.startsAt.getTime()) / dayMs)) : 1;
-  return Math.min(pace.agentShareUsd, pace.agentShareUsd * elapsed + pace.burstUsd);
+  const baseShareUsd = pace.agentShareUsd - pace.reserveReleasedUsd;
+  return Math.min(pace.agentShareUsd, baseShareUsd * elapsed + pace.burstUsd + pace.reserveReleasedUsd * releaseFraction(pace, at));
 }
 
 // Whether today's budget lets an agent run costing `costUsd` start now, and
@@ -515,10 +548,17 @@ export function dayPaceRefusal(pace: DayPace, costUsd: number, now: Date): { rea
       waitUntil: tomorrow,
     };
   }
-  // Solve agentAllowanceAt(t) = target for t.
+  // Solve agentAllowanceAt(t) = target for t. Both ramps are linear from `now`
+  // on (a release only exists once its window has begun), so step from the
+  // uncapped allowance now by the combined slope.
   const dayMs = pace.endsAt.getTime() - pace.startsAt.getTime();
-  const fraction = Math.max(0, (target - pace.burstUsd) / pace.agentShareUsd);
-  const at = new Date(Math.max(now.getTime(), Math.ceil(pace.startsAt.getTime() + fraction * dayMs)));
+  const baseShareUsd = pace.agentShareUsd - pace.reserveReleasedUsd;
+  const releaseMs = pace.releaseStartsAt ? pace.endsAt.getTime() - pace.releaseStartsAt.getTime() : 0;
+  const slopePerMs = (dayMs > 0 ? baseShareUsd / dayMs : 0) + (pace.reserveReleasedUsd > 0 && releaseMs > 0 ? pace.reserveReleasedUsd / releaseMs : 0);
+  const elapsedNow = dayMs > 0 ? Math.min(1, Math.max(0, (now.getTime() - pace.startsAt.getTime()) / dayMs)) : 1;
+  const uncappedNow = baseShareUsd * elapsedNow + pace.burstUsd + pace.reserveReleasedUsd * releaseFraction(pace, now);
+  const waitMs = slopePerMs > 0 ? (target - uncappedNow) / slopePerMs : dayMs;
+  const at = new Date(Math.max(now.getTime(), Math.ceil(now.getTime() + waitMs)));
   return {
     reason: `agent pace: $${pace.agentSpentUsd.toFixed(2)} of $${pace.agentAllowanceNowUsd.toFixed(2)} allowed so far today - waiting until the next ~$${costUsd.toFixed(2)} task fits`,
     waitUntil: at.toISOString(),
@@ -993,7 +1033,7 @@ export interface ProjectBudgetRow {
 export async function loadToday(
   licenseId: number,
   now: Date,
-  settings: Pick<PlannerSettings, "interactiveSharePercent" | "burstPercent">,
+  settings: Pick<PlannerSettings, "interactiveSharePercent" | "burstPercent" | "reserveReleaseHours">,
   period: BudgetPeriod | null,
 ): Promise<{
   today: DayPace | null;
@@ -1029,6 +1069,7 @@ export async function loadToday(
     ...dayUsed,
     interactiveSharePercent: settings.interactiveSharePercent,
     burstPercent: settings.burstPercent,
+    reserveReleaseHours: settings.reserveReleaseHours,
   });
   return { today, projectShares: computeProjectShares(today, rows, spentByProject), spentByProject, projects: rows };
 }
@@ -1119,6 +1160,11 @@ export interface PlanResult {
     timeZone: string;
     dayBudgetUsd: number;
     agentShareUsd: number;
+    // The part of the share that is the operator's unspent reserve, released to
+    // agents in the period's last reserveReleaseHours (0 outside it), and when
+    // that window starts (null when the release is off).
+    reserveReleasedUsd: number;
+    releaseStartsAt: string | null;
     agentAllowanceNowUsd: number;
     agentSpentUsd: number;
     interactiveReserveUsd: number;
@@ -1433,6 +1479,8 @@ export async function getPlan(licenseId: number, now = new Date(), override = fa
       timeZone: config.governor.dayTimeZone,
       dayBudgetUsd: today.dayBudgetUsd,
       agentShareUsd: today.agentShareUsd,
+      reserveReleasedUsd: today.reserveReleasedUsd,
+      releaseStartsAt: today.releaseStartsAt?.toISOString() ?? null,
       agentAllowanceNowUsd: today.agentAllowanceNowUsd,
       agentSpentUsd: today.agentSpentUsd,
       interactiveReserveUsd: today.interactiveReserveUsd,

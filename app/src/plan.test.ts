@@ -806,6 +806,7 @@ function pace(overrides: Partial<Parameters<typeof computeDayPace>[0]> = {}): Da
     interactiveSpentUsd: 0,
     interactiveSharePercent: 40,
     burstPercent: 10,
+    reserveReleaseHours: 12,
     ...overrides,
   });
 }
@@ -885,10 +886,81 @@ test("last partial day: the period ends mid-day and the day gets all that remain
   const period = { startsAt: at(-24 * 6), endsAt: at(14) };
   const window = dayWindow({ startsAt: at(0), endsAt: at(24) }, period);
   assert.equal(window.endsAt.toISOString(), at(14).toISOString());
-  const p = pace({ now: at(7), window, periodEndsAt: period.endsAt, periodBudgetUsd: 700, spentBeforeDayUsd: 650 });
+  const p = pace({ now: at(7), window, periodEndsAt: period.endsAt, periodBudgetUsd: 700, spentBeforeDayUsd: 650, reserveReleaseHours: 0 });
   assert.equal(p.dayBudgetUsd, 50);
   // Half of the 14h window gone: half the $30 share, plus a $5 burst.
   assert.equal(p.agentAllowanceNowUsd, 20);
+});
+
+// The period's last day: it ends at the day's end, 12h before which the
+// operator's unspent reserve is released to agents. Day budget $100, normal
+// agent share $60, burst $10.
+const lastDay = { periodEndsAt: at(24), periodBudgetUsd: 100, spentBeforeDayUsd: 0 };
+
+test("reserve release: before the window nothing changes", () => {
+  const p = pace({ ...lastDay, now: at(11) });
+  assert.equal(p.reserveReleasedUsd, 0);
+  assert.equal(p.agentShareUsd, 60);
+  assert.equal(p.releaseStartsAt?.toISOString(), at(12).toISOString());
+  assert.equal(p.agentAllowanceNowUsd, pace({ ...lastDay, now: at(11), reserveReleaseHours: 0 }).agentAllowanceNowUsd);
+});
+
+test("reserve release: inside the window the allowance grows toward day budget minus interactive spent", () => {
+  const start = pace({ ...lastDay, now: at(12), interactiveSpentUsd: 10 });
+  // Share = max(60, 100 - 10) = 90, $30 of it the released reserve.
+  assert.equal(start.reserveReleasedUsd, 30);
+  assert.equal(start.agentShareUsd, 90);
+  assert.equal(start.interactiveReserveUsd, 40);
+  // Normal pace at noon (30 + 10 burst), nothing of the release yet.
+  assert.equal(start.agentAllowanceNowUsd, 40);
+  const mid = pace({ ...lastDay, now: at(18), interactiveSpentUsd: 10 });
+  // 45 normal + 10 burst + half of the 30.
+  assert.equal(mid.agentAllowanceNowUsd, 70);
+  assert.equal(agentAllowanceAt(mid, at(24)), 90);
+});
+
+test("reserve release: the day total still counts interactive spend", () => {
+  const p = pace({ ...lastDay, now: at(20), agentSpentUsd: 60, interactiveSpentUsd: 40 });
+  assert.equal(p.reserveReleasedUsd, 0);
+  assert.match(dayPaceRefusal(p, 1, at(20))?.reason ?? "", /today's budget is spent/);
+  // Interactive spend beyond its reserve eats into the release too.
+  const over = pace({ ...lastDay, now: at(20), agentSpentUsd: 40, interactiveSpentUsd: 50 });
+  assert.equal(over.agentShareUsd, 60);
+  assert.match(dayPaceRefusal(over, 20, at(20))?.reason ?? "", /\$10\.00 left/);
+});
+
+test("reserve release: more interactive spend shrinks the release", () => {
+  assert.equal(pace({ ...lastDay, now: at(18), interactiveSpentUsd: 20 }).reserveReleasedUsd, 20);
+  assert.equal(pace({ ...lastDay, now: at(18), interactiveSpentUsd: 60 }).reserveReleasedUsd, 0);
+});
+
+test("reserve release: 0 hours turns it off", () => {
+  const p = pace({ ...lastDay, now: at(18), reserveReleaseHours: 0 });
+  assert.equal(p.reserveReleasedUsd, 0);
+  assert.equal(p.releaseStartsAt, null);
+  assert.equal(p.agentShareUsd, 60);
+});
+
+test("reserve release: a period end after the day's end limits the window to the day", () => {
+  // The period ends 6h into tomorrow; the window opens at 18:00 today and runs to midnight.
+  const p = pace({ ...lastDay, periodEndsAt: at(30), now: at(21), periodBudgetUsd: 124 });
+  assert.equal(p.releaseStartsAt?.toISOString(), at(18).toISOString());
+  // Day budget 124 * 24/30 = 99.2, share 59.52, release 39.68.
+  assert.ok(Math.abs(p.reserveReleasedUsd - p.dayBudgetUsd * 0.4) < 1e-9);
+  // Released evenly over 18:00 to 24:00, so half way at 21:00.
+  const normal = p.dayBudgetUsd * 0.6 * (21 / 24) + p.burstUsd;
+  assert.ok(Math.abs(p.agentAllowanceNowUsd - (normal + p.reserveReleasedUsd / 2)) < 1e-9);
+  // Not yet open when the period ends more than the window after the day.
+  const early = pace({ ...lastDay, periodEndsAt: at(48), now: at(21), periodBudgetUsd: 200 });
+  assert.equal(early.reserveReleasedUsd, 0);
+});
+
+test("reserve release: the refusal's wait follows the combined ramp", () => {
+  const p = pace({ ...lastDay, now: at(18), interactiveSpentUsd: 10, agentSpentUsd: 70 });
+  const refusal = dayPaceRefusal(p, 2, at(18));
+  assert.match(refusal?.reason ?? "", /agent pace/);
+  // 72 is reached 2 / (60/24 + 30/12) = 0.4h after 18:00.
+  assert.equal(refusal?.waitUntil, at(18.4).toISOString());
 });
 
 test("rolled-over budget: unspent days carry forward into the next", () => {
