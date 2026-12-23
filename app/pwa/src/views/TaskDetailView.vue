@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { useBackClose } from "@rackmarten/ui-kit";
+import { useBackClose, usePolling } from "@rackmarten/ui-kit";
 import { useRouter } from "vue-router";
 import {
   addComment,
@@ -43,7 +43,6 @@ import TaskList from "../components/TaskList.vue";
 import TaskPriorityChip from "../components/TaskPriorityChip.vue";
 import TaskStatusChip from "../components/TaskStatusChip.vue";
 import StoryRollupChip from "../components/StoryRollupChip.vue";
-import { usePolling } from "../composables/usePolling.js";
 import { useTaskSearch } from "../composables/useTaskSearch.js";
 import { renderDescriptionHtml } from "../description-html.js";
 import { executorModeIcon, prStateColor, taskTypeColor, taskTypeIcon } from "../display.js";
@@ -430,7 +429,7 @@ usePolling(async () => {
   } catch {
     // a transient poll failure isn't worth surfacing as a page error
   }
-});
+}, 5_000, { immediate: false });
 
 // status changes inline from a click-to-open menu instead of the
 // full edit modal - the modal is still there for everything else.

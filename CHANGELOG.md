@@ -172,6 +172,12 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
   per run, and the share of tasks sent back to rework, per model.
 
 ### Changed
+- The PWA's API client and screen polling now come from `@rackmarten/ui-kit`
+  (`createApi`, `ApiError`, `usePolling`, 0.11 and later) instead of local
+  copies. Requests keep the `/api` base and the `x-pinboard-client: pwa`
+  header, and the readiness lint's 422 still lists every failure. A failed
+  poll no longer raises an unhandled rejection, and a poll never starts
+  while the previous one is still in flight.
 - The default fallback weekly reset is Friday 14:00 (`GOVERNOR_RESET_HOUR`
   was 16), in the server's time zone, UTC in the container.
 - With nothing left in the budget period (or none set), `GET /budget/today` and the
@@ -262,6 +268,9 @@ publishes the container image `ghcr.io/rackmarten/pinboard` at that version.
   The published image alone drops them uncopied.
 
 ### Fixed
+- A successful reply with an empty body (not just a 204) no longer fails to
+  parse in the PWA, and an error reply's text is shown whichever of `error`
+  or `message` carries it.
 - The weekly cycle follows the budget period instead of a fixed Friday 16:00:
   the since-reset totals, the governor's weekly readings and implied dollars
   per 1%, and the next reset in `GET /governor/status` use the start and end

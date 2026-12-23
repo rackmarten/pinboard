@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { useBackClose } from "@rackmarten/ui-kit";
+import { useBackClose, usePolling } from "@rackmarten/ui-kit";
 import { useRouter } from "vue-router";
 import { useDisplay } from "vuetify";
 import { getAgents, getChatThreads, getProjects, type Agent, type ChatThread, type Project } from "../api.js";
-import { usePolling } from "../composables/usePolling.js";
 import ChatThreadView from "./ChatThreadView.vue";
 
 // desktop (`lg`+, 1280px) gets a persistent sidebar - the thread
@@ -83,6 +82,8 @@ usePolling(() =>
       threads.value = t;
     })
     .catch(() => {}),
+  5_000,
+  { immediate: false },
 );
 
 function projectName(id: number | null): string {

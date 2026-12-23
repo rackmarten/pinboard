@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useDisplay } from "vuetify";
-import { AppShell, GlobalSearch, NotificationBell, type NavItem } from "@rackmarten/ui-kit";
+import { AppShell, GlobalSearch, NotificationBell, usePolling, type NavItem } from "@rackmarten/ui-kit";
 import { notificationSource, searchProvider } from "./app-bar.js";
 import { getAsks, getTaskSummaries } from "./api.js";
 import { REVIEW_STATUSES } from "./inbox.js";
-import { usePolling } from "./composables/usePolling.js";
 
 // desktop breakpoint at Vuetify's `lg` (1280px+). Other desktop
 // tasks (chat sidebar, task table) key off this same `lgAndUp` signal.
@@ -30,7 +29,7 @@ async function refreshNeedsYou(): Promise<void> {
   needsYou.value = asks.filter((a) => a.kind === "question").length + review.length;
 }
 onMounted(() => refreshNeedsYou().catch(() => {}));
-usePolling(() => refreshNeedsYou().catch(() => {}), 30_000);
+usePolling(() => refreshNeedsYou().catch(() => {}), 30_000, { immediate: false });
 
 const navItems = computed<NavItem[]>(() => [
   {

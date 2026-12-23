@@ -6,7 +6,7 @@
 // a production release target (the declaration's `release` block)
 // never deploys from Deploy now; its row has its own Release menu instead.
 import { computed, onMounted, ref } from "vue";
-import { useBackClose } from "@rackmarten/ui-kit";
+import { useBackClose, usePolling } from "@rackmarten/ui-kit";
 import {
   bumpedVersion,
   getProjects,
@@ -20,7 +20,6 @@ import {
   type ReleaseProject,
 } from "../api.js";
 import JournalTimeline from "../components/JournalTimeline.vue";
-import { usePolling } from "../composables/usePolling.js";
 import { relativeTime } from "../journal-display.js";
 
 // which target's Release menu is open (one at a time), so back
@@ -78,7 +77,7 @@ onMounted(async () => {
   await load();
   projects.value = await getProjects();
 });
-usePolling(load, 10_000);
+usePolling(load, 10_000, { immediate: false });
 
 function isActive(r: DeployRequest | null): boolean {
   return r?.status === "queued" || r?.status === "running";

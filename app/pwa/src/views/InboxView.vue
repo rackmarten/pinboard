@@ -18,7 +18,7 @@ import {
   type TaskSummary,
 } from "../api.js";
 import { startAskChat } from "../ask-chat.js";
-import { usePolling } from "../composables/usePolling.js";
+import { usePolling } from "@rackmarten/ui-kit";
 import AskCard from "../components/AskCard.vue";
 import ReviewSection from "../components/ReviewSection.vue";
 import { renderDescriptionHtml } from "../description-html.js";
@@ -91,7 +91,7 @@ async function load(): Promise<void> {
 }
 
 onMounted(load);
-usePolling(() => load().catch(() => {}), 15_000);
+usePolling(() => load().catch(() => {}), 15_000, { immediate: false });
 
 async function run(action: () => Promise<unknown>): Promise<void> {
   error.value = null;

@@ -5,7 +5,7 @@
 // so this never loads the tasks themselves.
 import { computed, onMounted, ref } from "vue";
 import { getProjects, getTaskCounts, type Project, type TaskCount } from "../api.js";
-import { usePolling } from "../composables/usePolling.js";
+import { usePolling } from "@rackmarten/ui-kit";
 import TaskStatusChip from "../components/TaskStatusChip.vue";
 import { phaseColor, phaseIcon, phaseLabel } from "../display.js";
 import { phaseGroups } from "../task-filters.js";
@@ -32,6 +32,8 @@ usePolling(() =>
       counts.value = c;
     })
     .catch(() => {}),
+  5_000,
+  { immediate: false },
 );
 
 function projectName(id: number): string {
