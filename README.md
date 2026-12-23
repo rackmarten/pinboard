@@ -428,8 +428,8 @@ shows is its `rollup`, derived from its children on `GET /tasks` and
   `backlog`.
 
 A task held in `review` carries a `reviewReason`, shown on its review card:
-`migration` (the diff touches a drizzle migration, so main never carries an
-unreviewed one; the card warns to open the PR first), `no_auto_deploy` (the
+`migration` (a drizzle migration in the diff deletes data, or the diff could
+not be read; the card warns to open the PR first), `no_auto_deploy` (the
 project has no auto-deploy opt-in) or `production`. It is set by the
 pipeline's move into `review` and cleared by any other status change.
 

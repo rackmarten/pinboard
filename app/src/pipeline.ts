@@ -42,10 +42,9 @@ export function isRepairReason(value: unknown): value is RepairReason {
 // Why a task with green CI waits in `review` for a human instead of merging.
 // `review` always means "a human approves this before it lands"; the reason
 // says what kind of approval it is, and the review card shows it:
-//   migration       the diff touches a drizzle migration (or could not be
-//                   read), held so main never carries an unreviewed one - a
-//                   bad migration is far costlier to unwind than a bad UI
-//                   change. Which diffs qualify is the poller's call.
+//   migration       a drizzle migration in the diff deletes data (or the
+//                   diff could not be read), and lost rows do not come back
+//                   with a revert. Which diffs qualify is the poller's call.
 //   no_auto_deploy  the project has no auto-deploy opt-in, so a human merges
 //   production      production is never merged autonomously
 // Null on any other review (work with no PR, an ops task's handoff).
