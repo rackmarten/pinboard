@@ -253,7 +253,7 @@ async function confirmReject(requeue: boolean): Promise<void> {
         </v-card-text>
         <v-card-text v-if="isPreMergeHold(task)" class="pt-0">
           <v-alert type="warning" density="compact" variant="tonal" icon="mdi-gate-alert">
-            Held before merge because the diff touches a database migration - nothing has reached main yet. Open the PR
+            Held before merge because a database migration in it deletes data, or the diff could not be read - nothing has reached main yet. Open the PR
             and read the diff before approving.
             <template v-if="prs[task.id]">
               <br />
