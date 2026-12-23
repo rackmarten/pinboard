@@ -1,3 +1,4 @@
+import { ApiError, createApi } from "@rackmarten/ui-kit";
 import type { ChatEvent } from "./chat-transcript.js";
 import type { ReasoningEffort } from "./reasoning-effort.js";
 import type { TaskPhase } from "../../src/task-status.js";
@@ -222,26 +223,49 @@ export interface PullRequest {
 // pinboard's JSON API lives under /api; pages own the root paths.
 export const API_BASE = "/api";
 
-async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
-  // marks every request as coming from a person at the PWA, so
-  // the server's journal can tell an operator's edit from foreman's.
-  const headers: Record<string, string> = { "x-pinboard-client": "pwa", ...((options.headers as Record<string, string>) ?? {}) };
-  if (options.body) headers["Content-Type"] = "application/json";
-  const resp = await fetch(`${API_BASE}${path}`, { ...options, headers });
-  if (!resp.ok) {
-    const body = await resp.json().catch(() => ({}));
-    // a thrown Fastify error carries its text in `message` (`error` is
-    // just "Bad Request"); a route's own reply puts it in `error`.
-    const message = (body.statusCode && body.message) || body.error || body.message || `${path} -> ${resp.status}`;
-    // the readiness lint (422) lists every failure.
-    throw Object.assign(new Error(Array.isArray(body.failures) ? `${message}: ${body.failures.join("; ")}` : message), {
-      status: resp.status,
-      failures: Array.isArray(body.failures) ? (body.failures as string[]) : undefined,
-    });
-  }
-  if (resp.status === 204) return undefined as T;
-  return resp.json();
+// What the server said, for the person at the screen. A Fastify error
+// carries its text in `message` (`error` is just "Bad Request"); a route's
+// own reply puts it in `error`. The readiness lint (422) lists every failure.
+function errorText(err: ApiError): string {
+  const body = (err.body && typeof err.body === "object" ? err.body : {}) as {
+    statusCode?: unknown;
+    error?: unknown;
+    message?: unknown;
+    failures?: unknown;
+  };
+  const message = body.statusCode && typeof body.message === "string" && body.message ? body.message : err.message;
+  const failures = Array.isArray(body.failures) ? (body.failures as string[]) : [];
+  return failures.length ? `${message}: ${failures.join("; ")}` : message;
 }
+
+// The one client every call below goes through. `x-pinboard-client` marks
+// each request as coming from a person at the PWA, so the server's journal
+// can tell an operator's edit from foreman's.
+export function createPinboardApi(fetchImpl?: typeof fetch) {
+  const client = createApi({
+    baseUrl: API_BASE,
+    headers: () => ({ "x-pinboard-client": "pwa" }),
+    fetch: fetchImpl,
+  });
+
+  async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+    // call sites pass JSON strings, which createApi sends as they are
+    const headers = new Headers(options.headers);
+    if (options.body && !headers.has("content-type")) headers.set("content-type", "application/json");
+    const init = { ...options, headers };
+    try {
+      return await client.request<T>(path, init);
+    } catch (err) {
+      if (err instanceof ApiError) throw new ApiError(errorText(err), err.status, err.path, err.body);
+      throw err;
+    }
+  }
+
+  return { request, raw: client.raw };
+}
+
+const pinboardApi = createPinboardApi();
+const api = pinboardApi.request;
 
 export function getProjects(opts: { includeArchived?: boolean; q?: string } = {}): Promise<Project[]> {
   const params = new URLSearchParams();
@@ -882,13 +906,12 @@ export function createChatThread(
 // I9: the task's current session chat thread, if any - null on 404 (no
 // thread yet is the common case, not an error) rather than throwing.
 export async function getTaskChatThread(taskId: number): Promise<ChatThread | null> {
-  const resp = await fetch(`${API_BASE}/tasks/${taskId}/chat-thread`);
-  if (resp.status === 404) return null;
-  if (!resp.ok) {
-    const body = await resp.json().catch(() => ({}));
-    throw new Error(body.error || body.message || `/tasks/${taskId}/chat-thread -> ${resp.status}`);
+  try {
+    return await api<ChatThread>(`/tasks/${taskId}/chat-thread`);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null;
+    throw err;
   }
-  return resp.json();
 }
 
 export function getChatMessages(threadId: number): Promise<ChatMessage[]> {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
 import { getEvents, getProjects, getTaskSummaries, requestControl, type Project, type TaskSummary, type TaskEvent } from "../api.js";
-import { usePolling } from "../composables/usePolling.js";
+import { usePolling } from "@rackmarten/ui-kit";
 import { statusColor, taskTypeIcon } from "../display.js";
 
 const tasks = ref<TaskSummary[]>([]);
@@ -50,6 +50,8 @@ usePolling(() =>
       await refreshLatestActivity(t);
     })
     .catch(() => {}),
+  5_000,
+  { immediate: false },
 );
 
 function activitySummary(event: TaskEvent | undefined): string | null {

@@ -9,7 +9,7 @@
 // A list of cards degrades to one column and stays legible.
 
 import { computed, onMounted, ref } from "vue";
-import { useBackClose } from "@rackmarten/ui-kit";
+import { useBackClose, usePolling } from "@rackmarten/ui-kit";
 import {
   createBudgetPeriod,
   getGovernorStatus,
@@ -32,7 +32,6 @@ import {
 import CalibrationCard from "../components/CalibrationCard.vue";
 import TodayCard from "../components/TodayCard.vue";
 import { impliedWeeklyBudgetHint } from "../calibration.js";
-import { usePolling } from "../composables/usePolling.js";
 
 // one plan per seat. Each license has its own budget period and its
 // own 5h session window, and foreman's dispatcher now polls every one of them,
@@ -164,7 +163,7 @@ onMounted(async () => {
   await load();
   loading.value = false;
 });
-usePolling(load);
+usePolling(load, 5_000, { immediate: false });
 
 const projectName = (id: number): string => projects.value.find((p) => p.id === id)?.slug ?? `project ${id}`;
 

@@ -49,7 +49,7 @@ import {
   legacyMessages as legacyMessagesBefore,
   mergeChatEvents,
 } from "../chat-transcript.js";
-import { usePolling } from "../composables/usePolling.js";
+import { usePolling } from "@rackmarten/ui-kit";
 import { renderDescriptionHtml } from "../description-html.js";
 import ChatTranscript from "../components/ChatTranscript.vue";
 import PermissionRequestCard from "../components/PermissionRequestCard.vue";
@@ -294,9 +294,9 @@ watch(threadId, async () => {
 
 // Backstop. The stream is the fast path; this is what makes a missed
 // notification cost latency rather than the event.
-usePolling(() => {
-  if (!connected.value) void catchUp();
-}, 5_000);
+usePolling(async () => {
+  if (!connected.value) await catchUp();
+}, 5_000, { immediate: false });
 
 // Clear the optimistic echo once the real turn_start for it has landed.
 watch(transcript, (value) => {

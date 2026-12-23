@@ -1,6 +1,6 @@
 import { ref, watch, type Ref } from "vue";
 import { getTaskSummaries, type TaskSummary, type TaskFilter } from "../api.js";
-import { usePolling } from "./usePolling.js";
+import { usePolling } from "@rackmarten/ui-kit";
 
 export function useTasks(filter: Ref<TaskFilter>) {
   const tasks = ref<TaskSummary[]>([]);
@@ -28,6 +28,8 @@ export function useTasks(filter: Ref<TaskFilter>) {
         tasks.value = t;
       })
       .catch(() => {}),
+    5_000,
+    { immediate: false },
   );
 
   return { tasks, loading, error, load };

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { useBackClose } from "@rackmarten/ui-kit";
+import { useBackClose, usePolling } from "@rackmarten/ui-kit";
 import {
   addComment,
   advancePipeline,
@@ -17,7 +17,6 @@ import {
   type PullRequest,
   type TaskSummary,
 } from "../api.js";
-import { usePolling } from "../composables/usePolling.js";
 import TaskPriorityChip from "../components/TaskPriorityChip.vue";
 import { statusColor, taskTypeIcon } from "../display.js";
 import ChecklistPanel from "../components/ChecklistPanel.vue";
@@ -120,6 +119,8 @@ usePolling(() =>
       return Promise.all([loadPullRequests(), loadTldrs(), loadChecklists()]).then(() => {});
     })
     .catch(() => {}),
+  5_000,
+  { immediate: false },
 );
 
 function projectName(id: number): string {
